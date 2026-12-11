@@ -342,6 +342,7 @@ def reconciliar_emulador(posts, limpar_imagem=False):
     import re as _re
 
     itens, imagens = [], {}
+    nums_vistos = set()     # mesmo #p 2x no lote: vale o 1º (o feed vem do mais novo pro mais velho)
     for p in (posts or []):
         code = p.get("code")
         # DEFESA: o device deve mandar a legenda já limpa, mas garante aqui também —
@@ -361,6 +362,12 @@ def reconciliar_emulador(posts, limpar_imagem=False):
         # número e marca a venda mesmo sem code. Sem code E sem #p não há como casar → descarta.
         if not code and peca.get("numero") is None:
             continue
+        # 10/12: a #p488 tinha 2 posts; o mais velho (sem "vendido", tam antigo) vinha depois no lote
+        # e desfazia a venda. O device já pula o repetido; isto é a defesa do lado de cá.
+        if peca.get("numero") is not None:
+            if peca["numero"] in nums_vistos:
+                continue
+            nums_vistos.add(peca["numero"])
         itens.append({
             "code": peca.get("code"), "drop": peca.get("drop"), "item": peca.get("item"),
             "nome": peca.get("nome"), "tamanho": peca.get("tamanho"),

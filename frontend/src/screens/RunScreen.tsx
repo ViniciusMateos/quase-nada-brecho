@@ -41,6 +41,7 @@ const EV_DEFS: { re: RegExp; label: string; key: string; forte: boolean }[] = [
   { re: /^SEM LINK\b/i, label: 'SEM LINK', key: 'alerta', forte: false },
   { re: /^TRAVADA\b/i, label: 'TRAVADA', key: 'fraco', forte: false },
   { re: /^DESCENDO\b/i, label: 'DESCENDO', key: 'fraco', forte: false },
+  { re: /^REPETIDA\b/i, label: 'REPETIDA', key: 'fraco', forte: false },  // mesmo #p em post mais antigo
   { re: /^CONFERIR\b/i, label: 'CONFERIR', key: 'alerta', forte: true },   // peça travada: post diz vendido
   { re: /^resumo:/i, label: 'RESUMO', key: 'branco', forte: true },
 ];
