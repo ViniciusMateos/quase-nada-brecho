@@ -15,6 +15,12 @@ export async function urlAbsoluta(caminho: string | null | undefined): Promise<s
   return `${base}${caminho.startsWith('/') ? '' : '/'}${caminho}`;
 }
 
+// Cabeçalho de auth pra imagem que vem de rota protegida (ex.: prévia da edição de foto no expo-image).
+export async function authHeaders(): Promise<Record<string, string>> {
+  const token = (await getToken()) || env.apiToken;
+  return token ? { Authorization: `Bearer ${token}`, 'Bypass-Tunnel-Reminder': '1' } : {};
+}
+
 const instance = axios.create({
   timeout: 30000,
   headers: { 'Content-Type': 'application/json', 'Bypass-Tunnel-Reminder': '1' },

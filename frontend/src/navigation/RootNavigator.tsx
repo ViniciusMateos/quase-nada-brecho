@@ -11,6 +11,7 @@ import { PecasScreen } from '@/screens/PecasScreen';
 import { CarrosselPecasScreen } from '@/screens/CarrosselPecasScreen';
 import { DropsScreen } from '@/screens/DropsScreen';
 import { DropDetailScreen } from '@/screens/DropDetailScreen';
+import { DropFotosScreen } from '@/screens/DropFotosScreen';
 import { HistoricoDropScreen } from '@/screens/HistoricoDropScreen';
 import { DashboardScreen } from '@/screens/DashboardScreen';
 import { SincronizarScreen } from '@/screens/SincronizarScreen';
@@ -27,6 +28,7 @@ export type RootStackParamList = {
   CarrosselPecas: { fotos: string[] };
   Drops: undefined;
   DropDetail: { dropId: number; nome: string };
+  DropFotos: { dropId: number; nome: string };
   HistoricoDrop: { data: string | null; titulo: string };
   Dashboard: undefined;
   Sincronizar: undefined;
@@ -83,6 +85,8 @@ export function RootNavigator() {
         <Stack.Screen name="Drops" component={DropsScreen} options={{ title: t('nav.drops') }} />
         <Stack.Screen name="DropDetail" component={DropDetailScreen}
           options={({ route }) => ({ title: route.params.nome })} />
+        <Stack.Screen name="DropFotos" component={DropFotosScreen}
+          options={({ route }) => ({ title: t('fotos.title', { nome: route.params.nome }) })} />
         <Stack.Screen name="HistoricoDrop" component={HistoricoDropScreen}
           options={({ route }) => ({ title: route.params.titulo })} />
         <Stack.Screen name="Dashboard" component={DashboardScreen} options={{ title: t('nav.dashboard') }} />

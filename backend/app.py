@@ -14,10 +14,12 @@ import uuid
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile, File, WebSocket
+from fastapi.responses import Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 import drops
+import fotos_drop
 import history
 import liveactivity
 import notify
@@ -35,6 +37,7 @@ init_db()
 app.mount("/uploads", StaticFiles(directory=str(settings.UPLOADS_DIR)), name="uploads")
 mgr = RunManager()
 
+fotos_drop.init()
 
 def auth(authorization: str = Header(None)):
     if authorization != f"Bearer {settings.API_TOKEN}":
@@ -148,7 +151,93 @@ async def editar_drop(drop_id: int, payload: dict):
 
 @app.delete("/drops/{drop_id}", dependencies=[Depends(auth)])
 async def remover_drop(drop_id: int):
+    fotos_drop.remover_do_drop(drop_id)    # apaga os arquivos da pasta de fotos do drop
     drops.remover(drop_id)
+    return {"ok": True}
+
+
+# ─────────────── fotos do drop: a pasta do drop + o carrossel de cada peça ───────────────
+@app.get("/drops/{drop_id}/fotos", dependencies=[Depends(auth)])
+async def fotos_do_drop(drop_id: int):
+    if not drops.obter(drop_id):
+        raise HTTPException(404, "drop não encontrado")
+    return fotos_drop.listar(drop_id)
+
+
+@app.post("/drops/{drop_id}/fotos", dependencies=[Depends(auth)])
+async def subir_foto_drop(drop_id: int, file: UploadFile = File(...)):
+    if not drops.obter(drop_id):
+        raise HTTPException(404, "drop não encontrado")
+    ext = Path(file.filename or "").suffix.lower() or ".jpg"
+    if ext not in (".jpg", ".jpeg", ".png", ".webp", ".heic"):
+        raise HTTPException(400, "formato de imagem não suportado")
+    return fotos_drop.adicionar(drop_id, file.file, file.filename)
+
+
+@app.post("/drops/{drop_id}/fotos/lote", dependencies=[Depends(auth)])
+async def lote_fotos_drop(drop_id: int, payload: dict):
+    """{acao: 'atribuir', ids: [...], peca_id: N|null} ou {acao: 'excluir', ids: [...]}."""
+    p = payload or {}
+    try:
+        return fotos_drop.lote(drop_id, p.get("acao"), p.get("ids") or [], p.get("peca_id"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.put("/drops/fotos/{foto_id}", dependencies=[Depends(auth)])
+async def atribuir_foto_drop(foto_id: int, payload: dict):
+    """{peca_id: N} põe a foto no fim do carrossel da peça; {peca_id: null} devolve pra pasta."""
+    try:
+        f = fotos_drop.atribuir(foto_id, (payload or {}).get("peca_id"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not f:
+        raise HTTPException(404, "foto não encontrada")
+    return f
+
+
+@app.put("/drops/pecas/{peca_id}/fotos-ordem", dependencies=[Depends(auth)])
+async def ordenar_carrossel(peca_id: int, payload: dict):
+    """Carrossel da peça na ordem {ids: [...]} (arrastar pra reordenar)."""
+    try:
+        return fotos_drop.ordenar(peca_id, (payload or {}).get("ids") or [])
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.get("/drops/fotos/{foto_id}/previa", dependencies=[Depends(auth)])
+async def previa_foto_drop(foto_id: int, exposicao: int = 0, contraste: int = 0, saturacao: int = 0,
+                           temperatura: int = 0):
+    """Prévia (900px) com os ajustes, pro editor mostrar ao vivo."""
+    aj = {"exposicao": exposicao, "contraste": contraste, "saturacao": saturacao, "temperatura": temperatura}
+    dados = await asyncio.to_thread(fotos_drop.previa, foto_id, aj)
+    if dados is None:
+        raise HTTPException(404, "foto não encontrada")
+    return Response(dados, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/drops/fotos/{foto_id}/editar", dependencies=[Depends(auth)])
+async def editar_foto_drop(foto_id: int, payload: dict):
+    """{ajustes: {exposicao, contraste, saturacao, temperatura}} (-100..100) → grava a versão editada
+    a partir do original. Tudo zero = volta pro original."""
+    f = await asyncio.to_thread(fotos_drop.editar, foto_id, (payload or {}).get("ajustes") or {})
+    if not f:
+        raise HTTPException(404, "foto não encontrada")
+    return f
+
+
+@app.post("/drops/fotos/{foto_id}/mover", dependencies=[Depends(auth)])
+async def mover_foto_drop(foto_id: int, payload: dict):
+    r = fotos_drop.mover(foto_id, int((payload or {}).get("direcao") or 1))
+    if not r:
+        raise HTTPException(404, "foto não encontrada")
+    return r
+
+
+@app.delete("/drops/fotos/{foto_id}", dependencies=[Depends(auth)])
+async def remover_foto_drop(foto_id: int):
+    if not fotos_drop.remover(foto_id):
+        raise HTTPException(404, "foto não encontrada")
     return {"ok": True}
 
 

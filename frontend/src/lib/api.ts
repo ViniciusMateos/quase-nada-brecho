@@ -127,6 +127,13 @@ export type ConnectResult = { runs: { id: string }[] };
 export type IgStatus = { conectado: boolean; usuario: string | null; conectado_em: string | null };
 export type IgVerificar = { resultado: 'ok' | 'sem_sessao' | 'erro'; usuario: string | null; conectado: boolean };
 
+// ─── fotos do drop (pasta do drop + carrossel de cada peça) ───
+export type AjustesFoto = { exposicao: number; contraste: number; saturacao: number; temperatura: number };
+export type FotoDrop = {
+  id: number; drop_id: number; peca_id: number | null; ordem: number; url: string; arquivo: string; criado_em: string;
+  ajustes?: AjustesFoto; editada?: boolean;
+};
+
 export const api = {
   // dashboard — período opcional (janela de vendas, YYYY-MM-DD)
   getDashboard: (desde?: string | null, ate?: string | null) => {
@@ -148,6 +155,23 @@ export const api = {
   dividirPeca: (id: number, campos: { nome: string; venda: number; vendida_em?: string }) =>
     http.post<{ original: Peca; parte: Peca }>(`/brecho/pecas/${id}/dividir`, campos),
   prontidaoEmulador: () => http.get<Prontidao>('/scraper/emulador/prontidao'),
+  // fotos do drop: a pasta do drop + o carrossel (ordenado) de cada peça
+  listFotosDrop: (dropId: number) => http.get<{ drop_id: number; fotos: FotoDrop[] }>(`/drops/${dropId}/fotos`),
+  uploadFotoDrop: (dropId: number, form: FormData) => http.upload<FotoDrop>(`/drops/${dropId}/fotos`, form),
+  atribuirFotoDrop: (fotoId: number, pecaId: number | null) =>
+    http.put<FotoDrop>(`/drops/fotos/${fotoId}`, { peca_id: pecaId }),
+  moverFotoDrop: (fotoId: number, direcao: -1 | 1) =>
+    http.post<{ fotos: FotoDrop[] }>(`/drops/fotos/${fotoId}/mover`, { direcao }),
+  delFotoDrop: (fotoId: number) => http.del<{ ok: boolean }>(`/drops/fotos/${fotoId}`),
+  // carrossel da peça na ordem dada (arrastar pra reordenar) — manda a lista COMPLETA
+  ordenarCarrossel: (pecaId: number, ids: number[]) =>
+    http.put<{ fotos: FotoDrop[] }>(`/drops/pecas/${pecaId}/fotos-ordem`, { ids }),
+  // edição (exposição, contraste, saturação, temperatura de -100 a 100); tudo 0 = volta pro original
+  editarFotoDrop: (fotoId: number, ajustes: AjustesFoto) =>
+    http.post<FotoDrop>(`/drops/fotos/${fotoId}/editar`, { ajustes }),
+  // várias de uma vez: atribuir (na ordem dos ids; pecaId null = volta pra pasta) ou excluir
+  loteFotosDrop: (dropId: number, acao: 'atribuir' | 'excluir', ids: number[], pecaId: number | null = null) =>
+    http.post<{ drop_id: number; fotos: FotoDrop[] }>(`/drops/${dropId}/fotos/lote`, { acao, ids, peca_id: pecaId }),
 
   // drops
   listDrops: () => http.get<{ drops: Drop[] }>('/drops'),

@@ -58,6 +58,7 @@ export function DropDetailScreen() {
   const [removendo, setRemovendo] = useState<number | null>(null);
   const [editarPeca, setEditarPeca] = useState<Peca | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; peca: Peca } | null>(null);
+  const [fotosCont, setFotosCont] = useState<{ total: number; pasta: number } | null>(null);
 
   useEffect(() => { baseUrl().then(setBase); }, []);
 
@@ -92,6 +93,9 @@ export function DropDetailScreen() {
         }
       }).catch(() => setDrop(null)),
       api.listPecas().then((r) => setTodas(r.pecas)).catch(() => setTodas([])),
+      api.listFotosDrop(params.dropId).then((r) => setFotosCont({
+        total: r.fotos.length, pasta: r.fotos.filter((f) => f.peca_id == null).length,
+      })).catch(() => {}),
     ]);
   }, [params.dropId]);
   useFocusEffect(useCallback(() => { carregar(); }, [carregar]));
@@ -172,6 +176,23 @@ export function DropDetailScreen() {
                 <Text style={styles.excluirTxt}>{t('drops.deleteDrop')}</Text>
               </TouchableOpacity>
             </View>
+
+            {/* fotos do drop: sobe o álbum inteiro e monta o carrossel de cada peça */}
+            <TouchableOpacity style={styles.fotosCard} activeOpacity={0.85}
+              onPress={() => (nav as any).navigate('DropFotos', { dropId: params.dropId, nome: params.nome })}>
+              <View style={styles.fotosIcone}>
+                <Ionicons name="images-outline" size={20} color={colors.marca} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.fotosTitulo}>{t('drops.photos')}</Text>
+                <Text style={styles.fotosSub}>
+                  {fotosCont && fotosCont.total > 0
+                    ? t('drops.photosSub', { n: fotosCont.total, s: fotosCont.pasta })
+                    : t('drops.photosEmpty')}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.textoFraco} />
+            </TouchableOpacity>
 
             <View style={styles.resumo}>
               <Text style={styles.resumoTxt}>
@@ -291,6 +312,10 @@ const makeStyles = (colors: Cores) => StyleSheet.create({
   tela: { flex: 1, backgroundColor: colors.bg },
   card: { backgroundColor: colors.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: colors.border, marginBottom: 12 },
   autoRow: { flexDirection: 'row', justifyContent: 'flex-end', marginBottom: -4 },
+  fotosCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.card, borderRadius: 14, padding: 12, borderWidth: 1, borderColor: colors.marca, marginBottom: 12 },
+  fotosIcone: { width: 38, height: 38, borderRadius: 10, backgroundColor: colors.card2, alignItems: 'center', justifyContent: 'center' },
+  fotosTitulo: { color: colors.texto, fontSize: 15, fontWeight: '800' },
+  fotosSub: { color: colors.textoFraco, fontSize: 12, marginTop: 2 },
   label: { color: colors.textoFraco, fontSize: 12, fontWeight: '700', marginBottom: 6, marginTop: 10, textTransform: 'uppercase' },
   input: { backgroundColor: colors.card2, color: colors.texto, borderRadius: 10, padding: 12, borderWidth: 1, borderColor: colors.border },
   statusRow: { flexDirection: 'row', gap: 8 },
