@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.12.0] — 2026-12-11
+
+### Adicionado
+- feat: **fotos do drop** — dentro do drop, sobe o álbum inteiro de uma vez (miniaturas na hora, ordenado pela data da foto) pra uma pasta do drop; escolhe a peça, toca nas fotos na ordem do carrossel e anexa (elas voam pro lugar; a 1ª vira capa se a peça não tem foto). Carrossel reordena segurando e arrastando, editor leve (exposição, contraste, saturação, temperatura) sem estragar o original, seleção em lote (todas/nenhuma, excluir várias).
+- feat: **API só leitura pro Muse** (`/brecho/v1`, OAuth 2.0 client credentials) — drops, peças com carrossel e legenda no padrão do brechó, histórico, dashboard, vendas, raspagens e `/export`. Revogar derruba os tokens na hora; rate limit, bloqueio de IP por tentativas, CORS negado, só HTTPS, JSON em ASCII (o cliente do Muse caía com acento cru). Painel em Configurações → Integrações → API do Muse.
+- feat: **sem botão de salvar** — peça, drop (data/status) e credencial do Instagram salvam sozinhos enquanto você mexe, com indicador de salvando/salvo/tentando de novo.
+
+### Corrigido
+- fix: **log da raspagem não some e volta mais** — voltar pro app abria uma conexão nova sem fechar a velha e as duas se derrubavam a cada ~1,5 s, apagando e redesenhando o log. Agora a reconexão continua de onde parou.
+- fix: **post repetido não desfaz a venda** — a #p488 tinha dois posts; o mais antigo chegava depois e desfazia a venda e o tamanho. Vale o post mais novo, e o log mostra `REPETIDA`.
+
+### Documentação
+- docs: README com API do Muse, fotos do drop e salvamento automático (e as rotas novas no README do backend)
+
+### Notas
+- Frontend por **OTA #67 a #79** (`runtimeVersion` segue `1.0.0`). Backend por `scp`.
+- A leitura da legenda com aspas (`comente "fila"`), que fazia o drop novo virar divulgação, foi corrigida no módulo do device (`brecho-scraper-emulador` v1.0.1). A #p488 foi corrigida à mão no banco (vendida, tam 40).
+
 ## [1.11.0] — 2026-11-26
 
 ### Adicionado
