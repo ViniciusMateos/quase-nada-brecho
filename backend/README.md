@@ -36,6 +36,27 @@ Header `Authorization: Bearer <BRECHO_API_TOKEN>` em tudo (menos `/health` e `/u
 | DELETE | `/drops/{id}` | remove drop (peças ficam sem drop) |
 | PUT | `/drops/{id}/pecas` | define exatamente as peças do drop |
 | POST | `/drops/gerar` | **gera drops automaticamente** e distribui as peças |
+| GET | `/drops/{id}/fotos` | fotos do drop (pasta + carrossel de cada peça) |
+| POST | `/drops/{id}/fotos` | sobe uma foto pra pasta do drop (multipart `file`) |
+| POST | `/drops/{id}/fotos/lote` | várias de uma vez: `{acao: atribuir\|excluir, ids, peca_id}` |
+| PUT | `/drops/fotos/{id}` | põe a foto numa peça (`{peca_id}`; `null` = volta pra pasta) |
+| PUT | `/drops/pecas/{peca_id}/fotos-ordem` | reordena o carrossel (`{ids}` = lista completa) |
+| GET | `/drops/fotos/{id}/previa` | prévia 900px com `exposicao`, `contraste`, `saturacao`, `temperatura` |
+| POST | `/drops/fotos/{id}/editar` | aplica os ajustes (sempre a partir do original; tudo 0 = original) |
+| POST | `/drops/fotos/{id}/mover` | anda uma posição no carrossel (`{direcao: -1\|1}`) |
+| DELETE | `/drops/fotos/{id}` | apaga a foto (e os arquivos) |
+| GET | `/brecho/api-externa` | painel da API do Muse (credenciais, acessos, IPs bloqueados) |
+| POST | `/brecho/api-externa/credenciais` | gera credencial (`{nome, substituir}`; o secret aparece 1x) |
+| POST | `/brecho/api-externa/credenciais/{id}/revogar` | revoga (derruba os tokens na hora) |
+| WS | `/runs/{id}/logs?token=…&desde=N` | log ao vivo; com `desde` abre com `[inicio] K` e manda só o que falta |
+
+## API do Muse (`/v1`, só leitura)
+
+OAuth 2.0 client credentials: `POST /v1/oauth/token` → JWT de 30 min (escopos `read:drops
+read:pieces read:finance read:history`). Rotas: `/drops`, `/drops/{id}`, `/drops/{id}/pieces`,
+`/drops/{id}/photos`, `/pieces`, `/pieces/{id}` (aceita `p490`/`#p490`), `/pieces/{id}/history`,
+`/dashboard`, `/sales`, `/scraper-runs`, `/export` e `/photos/<arq>` (URL assinada, 1 h). JSON em
+ASCII, 60 req/min, 10 falhas em 5 min bloqueiam o IP por 15 min, CORS negado, HTTP puro = 403.
 
 ### `POST /drops/gerar`
 
@@ -57,3 +78,5 @@ criando os drops já com as datas do cronograma.
 
 - `BRECHO_API_TOKEN` — token da API
 - `BRECHO_DATA_DIR` — onde ficam o banco e as imagens (default: `./data`)
+- `BRECHO_API_JWT_SECRET` — chave de assinatura dos tokens da API do Muse (sem ela, o backend
+  gera e guarda uma em `data/.api_jwt_secret`, modo 0600)

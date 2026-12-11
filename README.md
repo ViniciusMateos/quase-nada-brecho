@@ -15,17 +15,21 @@ quase-nada-brecho/
 │   ├── db.py         schema + conexão SQLite
 │   ├── pecas.py      CRUD das peças + KPIs do dashboard
 │   ├── drops.py      CRUD dos drops + histórico unificado por data
+│   ├── fotos_drop.py pasta de fotos do drop + carrossel de cada peça + editor (Pillow)
+│   ├── api_externa.py  API só leitura pro Muse (/v1, OAuth2 client credentials)
 │   ├── scraper.py    ponte com a raspagem no emulador (via backend dos Bots) + reconciliação
 │   ├── run_manager.py  runs com log ao vivo — espelha no app a run do emulador
 │   ├── notify.py     push (Expo) quando a raspagem termina
 │   └── settings.py   config (token, paths, worker)
 ├── frontend/         Expo / React Native (mesmo esqueleto dos outros apps QN)
 │   └── src/
-│       ├── screens/  Hub, Peças, Drops, DropDetail, Histórico, Dashboard, Calendário,
-│       │             Sincronizar, Run (logs ao vivo), Conta do Instagram, InstagramLogin, Settings
-│       ├── lib/      api + cliente axios + push
+│       ├── screens/  Hub, Peças, Drops, DropDetail, Fotos do drop, Histórico, Dashboard,
+│       │             Calendário, Sincronizar, Run (logs ao vivo), Conta do Instagram,
+│       │             InstagramLogin, Settings, API do Muse
+│       ├── lib/      api + cliente axios + push + autoSalvar (hook do salvamento automático)
 │       ├── i18n/     traduções PT/EN (packs por domínio) + transição scramble
-│       ├── ui/       componentes (loader do cachorro, botões, cards, progresso)
+│       ├── ui/       componentes (loader do cachorro, botões, cards, progresso, indicador
+│       │             de salvo, editor de foto, grade arrastável)
 │       ├── theme.ts + theme-context  paletas dark/light + troca animada (fade)
 │       └── constants/otaVersion  contador OTA (sobe a cada eas update)
 └── workers/
@@ -63,9 +67,25 @@ quase-nada-brecho/
 - **Template do post** — dentro de cada peça, a legenda pronta (nome, medidas, condição,
   preço, observação, hashtags) com botão de **copiar** e link **abrir no Instagram**. Com o
   toggle **Manual** ligado, o template vira **editável** e o texto customizado é salvo.
+- **Sem botão de salvar** — peça, drop (data/status) e credencial do Instagram **salvam
+  sozinhos** enquanto você mexe (e o que faltar salva ao fechar/sair da tela), com um indicador
+  de nuvem (salvando / salvo / tentando de novo).
 - **Drops** — agrupa peças em drops datados (rascunho → agendado → publicado). Cada card mostra
   peças vendidas, faturamento, gasto, lucro e a **projeção** de faturamento **e de lucro líquido**
   (se tudo vender) — as projeções somem quando o drop esgota.
+- **Fotos do drop** — dentro do drop, sobe o **álbum inteiro** de uma vez (as miniaturas aparecem
+  na hora; o app ordena por data da foto) pra uma **pasta do drop**. Escolhe a peça no seletor,
+  toca nas fotos na ordem do carrossel e **Anexa** — elas voam pro carrossel da peça (a 1ª vira
+  capa se a peça não tem foto). O carrossel **reordena segurando e arrastando**; tocar numa foto
+  abre mover/editar/ver/tirar. **Editor leve** (exposição, contraste, saturação, temperatura)
+  com prévia do servidor, sem estragar o original. Seleção em lote (todas/nenhuma, excluir
+  várias). O Muse lê o carrossel de cada peça pela API.
+- **API do Muse** — API **só leitura** em `/brecho/v1` (OAuth 2.0 client credentials, token de
+  30 min) pro agente que monta os posts: drops, peças (com carrossel e legenda no padrão do
+  brechó), histórico, dashboard, vendas, raspagens e um `/export` com tudo. Credencial em
+  **Configurações → Integrações → API do Muse** (gerar, trocar em 1 toque, revogar — derruba os
+  tokens na hora), com acessos recentes e IPs bloqueados. Rate limit, bloqueio por tentativas,
+  CORS negado e só HTTPS.
 - **Código #p** — cada peça tem um número sequencial (`#p123`) que entra nas hashtags do
   template e é lido de volta da legenda no Insta. É a chave mais confiável pra casar o que o
   scraper vê com o que está no app (casa por `#p` → `code` → nome).
@@ -93,11 +113,13 @@ quase-nada-brecho/
   preço — o Insta ganha nas disponíveis). Peça postada que ficou **sem link** é caçada no feed
   até o drop dela — inclusive as **vendidas de drops dos últimos 30 dias** (o Like + Repost dos
   Bots precisa do link de todas as peças do drop). A reconciliação casa por `#p` → `code` → nome e chega **em lotes de 10** (o
-  app vai se atualizando durante a run). O **print da foto sai limpo** (sem a bolha de repost e
+  app vai se atualizando durante a run). Se a mesma peça tem **dois posts**, vale o **mais novo**
+  (o antigo aparece como `REPETIDA` e não desfaz venda nem tamanho). O **print da foto sai limpo** (sem a bolha de repost e
   o contador "1/3" do Insta) e fica salvo no servidor — não depende do link de imagem do IG,
   que expira. **Logs ao vivo** em seções, com o **status colorido** no começo de cada peça
   (NOVO, VENDIDA, ATUALIZADA com preço antigo → novo, DISPONÍVEL…) e um **resumo** no fim;
-  barra de progresso, **Live Activity** e **parar imediato**. No topo da tela, o **painel de
+  barra de progresso, **Live Activity** e **parar imediato**. Se a conexão do log cai (ou você
+  sai e volta pro app), ele **continua de onde parou**, sem apagar o que já estava na tela. No topo da tela, o **painel de
   prontidão** mostra se o emulador está online, o status das contas auxiliares (apta /
   descansando até HH:MM / bloqueada) e a próxima da vez. Há ainda a **recaptura de fotos**
   (modo `fotos`), que passa por todas as peças com link e regrava só a foto. Se as peças de um
