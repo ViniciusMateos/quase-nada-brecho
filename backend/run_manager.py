@@ -160,6 +160,8 @@ class Run:
         self.saldo = None              # {novas, atualizadas, …} — do marcador [saldo]
         self.bloqueio = False          # detectou bloqueio do IG no log?
         self.linhas = deque(maxlen=settings.MAX_LOG_LINES)
+        self.total = 0                 # linhas JÁ emitidas (índice global; o deque esquece as velhas)
+        self.fechado = False           # já sinalizou o fim (None) aos assinantes — não vem mais linha
         self.subs = set()              # set[asyncio.Queue]
         self.proc = None
         self._ult_push_pct = -100      # throttle dos pushes de progresso
@@ -185,6 +187,7 @@ class Run:
 
     async def emitir(self, linha):
         self.linhas.append(linha)
+        self.total += 1
         for q in list(self.subs):
             try:
                 q.put_nowait(linha)
@@ -308,6 +311,7 @@ class RunManager:
         await run.emitir(f"[backend] processo terminou (status={run.status}, code={run.returncode})")
         self._gravar_historico(run)
         await self._push_fim(run)
+        run.fechado = True
         for q in list(run.subs):       # sinaliza fim (None) aos assinantes
             try:
                 q.put_nowait(None)
@@ -333,6 +337,7 @@ class RunManager:
             run.ended_at = time.time()
             await run.emitir(f"[backend] não consegui iniciar a raspagem no emulador: {e}")
             self._gravar_historico(run)
+            run.fechado = True
             return run
         run.status = "rodando"
         run.bots_id = bots_id          # guarda pra o stop poder parar a run de verdade nos Bots
@@ -487,6 +492,7 @@ class RunManager:
         await run.emitir(f"[backend] {'recaptura das fotos' if fotos else 'raspagem'} {fim}.")
         self._gravar_historico(run)
         await self._push_fim(run)
+        run.fechado = True
         for q in list(run.subs):
             try:
                 q.put_nowait(None)

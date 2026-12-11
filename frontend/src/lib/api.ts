@@ -218,8 +218,11 @@ export const api = {
 };
 
 // URL do WebSocket de log (http→ws, com o token na query).
-export async function logsWsUrl(runId: string): Promise<string> {
+// `desde` = quantas linhas o app já recebeu: ao reconectar o server manda só o que falta (e abre com
+// "[inicio] K"). Sem ele o server reenvia o histórico inteiro.
+export async function logsWsUrl(runId: string, desde?: number): Promise<string> {
   const base = (await baseUrl()).replace(/^http/, 'ws');
   const token = (await getToken()) || env.apiToken;
-  return `${base}/runs/${runId}/logs?token=${encodeURIComponent(token ?? '')}`;
+  const d = desde != null ? `&desde=${desde}` : '';
+  return `${base}/runs/${runId}/logs?token=${encodeURIComponent(token ?? '')}${d}`;
 }

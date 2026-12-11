@@ -205,61 +205,97 @@ export function RunScreen() {
     setMostrarVoltar(false);
   }
 
+  // 10/12: o log SUMIA e VOLTAVA a cada ~1,5 s. Causa: voltar pro app (AppState 'active') abria um
+  // WS novo fechando o velho — e o onclose do velho agendava OUTRA reconexão, que fechava o novo, cujo
+  // onclose agendava outra… ping-pong eterno, e cada abertura zerava o log e recebia o histórico todo.
+  // Agora: cada conexão tem um número (geração) e só a ATUAL reage a eventos; a velha é desligada
+  // (handlers nulos) antes de fechar. E o app conta as linhas que já tem (`recebidas`) e reconecta
+  // pedindo só o que falta — o log nunca é apagado. Linhas que chegam juntas (histórico) entram num
+  // render só.
   useEffect(() => {
     let alive = true;
+    let geracao = 0;
+    let recebidas = 0;                 // índice global da próxima linha (inclui as de [progress])
     let reconectTimer: ReturnType<typeof setTimeout> | null = null;
+    let fila: string[] = [];
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
     const FINAIS = ['finalizado', 'parado', 'erro', 'sem_sessao'];
+
+    const despejar = () => {
+      flushTimer = null;
+      if (!alive || !fila.length) return;
+      const lote = fila;
+      fila = [];
+      setLinhas((prev) => [...prev, ...lote]);
+    };
+    const desligar = (ws: WebSocket | null) => {
+      if (!ws) return;
+      ws.onopen = null; ws.onmessage = null; ws.onerror = null; ws.onclose = null;
+      try { ws.close(); } catch { /* no-op */ }
+    };
 
     const conectar = async () => {
       if (!alive) return;
+      const minha = ++geracao;
       if (reconectTimer) { clearTimeout(reconectTimer); reconectTimer = null; }
-      try { wsRef.current?.close(); } catch { /* no-op */ }
-      setConectando(true);
+      desligar(wsRef.current);
+      wsRef.current = null;
       try {
         const d = await api.getRun(runId);
-        if (alive) setStatus(d.status);
+        if (alive && minha === geracao) setStatus(d.status);
       } catch {}
-      if (!alive) return;
-      const url = await logsWsUrl(runId);
-      if (!alive) return;
+      if (!alive || minha !== geracao) return;
+      const url = await logsWsUrl(runId, recebidas);
+      if (!alive || minha !== geracao) return;
       const ws = new WebSocket(url);
       wsRef.current = ws;
-      // conectou: já sai do "carregando" (mesmo sem linha ainda, nos ~70s de abrir o
-      // navegador). O server reenvia TODO o histórico ao abrir → zera pra não duplicar.
-      ws.onopen = () => { if (alive) { setLinhas([]); setConectando(false); } };
+      const atual = () => alive && minha === geracao;
+      // conectou: já sai do "carregando" (mesmo sem linha ainda, nos ~70s de abrir o navegador)
+      ws.onopen = () => { if (atual()) setConectando(false); };
       ws.onmessage = (e) => {
-        if (!alive) return;
-        setConectando(false);
+        if (!atual()) return;
         const txt = String(e.data);
+        if (txt.startsWith('[inicio]')) {
+          // de onde o server vai mandar. Menor que o que já temos = run recomeçou (server reiniciou):
+          // aí sim zera. Maior = o buffer do server esqueceu umas — só segue.
+          const k = parseInt(txt.slice('[inicio]'.length).trim(), 10) || 0;
+          if (k < recebidas) { fila = []; setLinhas([]); }
+          recebidas = k;
+          return;
+        }
+        recebidas += 1;
+        setConectando(false);
         if (txt.startsWith('[progress]')) {
           const p = parseProgresso(txt);
           if (p) setProgresso(p);
           return;
         }
-        setLinhas((prev) => [...prev, txt]);
+        fila.push(txt);
+        if (!flushTimer) flushTimer = setTimeout(despejar, 50);
       };
-      ws.onerror = () => { if (alive) setConectando(false); };
+      ws.onerror = () => { if (atual()) setConectando(false); };
       ws.onclose = async () => {
-        if (!alive) return;
+        if (!atual()) return;
         setConectando(false);
         let fin = false;
         try {
           const d = await api.getRun(runId);
-          if (alive) setStatus(d.status);
+          if (atual()) setStatus(d.status);
           fin = FINAIS.includes(d.status);
         } catch {}
         // o WS às vezes cai sozinho no meio da run (1006). Se a run AINDA está rodando,
-        // reconecta pra não congelar os logs (o server reenvia o histórico ao reconectar).
-        if (alive && !fin) {
+        // reconecta e continua de onde parou.
+        if (atual() && !fin) {
           if (reconectTimer) clearTimeout(reconectTimer);
-          reconectTimer = setTimeout(() => { if (alive) conectar(); }, 1500);
+          reconectTimer = setTimeout(() => { if (atual()) conectar(); }, 1500);
         }
       };
     };
 
     conectar();
 
-    // ao voltar do segundo plano o iOS mata o WebSocket → reconecta pra retomar os logs ao vivo
+    // ao voltar do segundo plano o iOS pode ter matado o WebSocket → reconecta (continua de onde
+    // parou; se o WS ainda estava vivo, a troca é invisível)
     const sub = AppState.addEventListener('change', (st) => {
       if (st === 'active' && alive) conectar();
     });
@@ -267,7 +303,8 @@ export function RunScreen() {
     return () => {
       alive = false;
       if (reconectTimer) clearTimeout(reconectTimer);
-      wsRef.current?.close();
+      if (flushTimer) clearTimeout(flushTimer);
+      desligar(wsRef.current);
       sub.remove();
     };
   }, [runId]);

@@ -412,7 +412,12 @@ async def run_liveactivity(run_id: str, payload: dict):
 
 
 @app.websocket("/runs/{run_id}/logs")
-async def ws_logs(ws: WebSocket, run_id: str, token: str = ""):
+async def ws_logs(ws: WebSocket, run_id: str, token: str = "", desde: int = -1):
+    """Log da run ao vivo. `desde` (app novo, 10/12): índice GLOBAL da 1ª linha que o app ainda não
+    tem — ao reconectar manda só o que falta (antes reenviava tudo e o app apagava e redesenhava o
+    log a cada reconexão). A 1ª mensagem é "[inicio] K" = índice global da 1ª linha enviada (K maior
+    que `desde` = o buffer já esqueceu umas; K=0 com o app em outro ponto = run nova, recomeça).
+    Sem `desde` (app velho) = histórico inteiro, sem o cabeçalho, como sempre foi."""
     if token != settings.API_TOKEN:
         await ws.close(code=4401)
         return
@@ -422,13 +427,23 @@ async def ws_logs(ws: WebSocket, run_id: str, token: str = ""):
         return
     await ws.accept()
     q = asyncio.Queue()
-    for l in list(r.linhas):              # histórico primeiro
-        await ws.send_text(l)
-    if r.status in ("finalizado", "parado", "erro"):
-        await ws.close()
-        return
-    r.subs.add(q)
+    # foto do histórico + assinatura SEM await no meio: nenhuma linha cai entre os dois
+    hist = list(r.linhas)
+    total = r.total
+    primeiro = total - len(hist)              # índice global da 1ª linha que o deque ainda tem
+    final = r.fechado                         # já mandou o sinal de fim: não vem mais linha
+    if not final:
+        r.subs.add(q)
     try:
+        if desde >= 0:
+            ini = desde if primeiro <= desde <= total else primeiro
+            await ws.send_text(f"[inicio] {ini}")
+            hist = hist[ini - primeiro:]
+        for l in hist:                        # histórico (ou só o que falta) primeiro
+            await ws.send_text(l)
+        if final:
+            await ws.close()
+            return
         while True:
             l = await q.get()
             if l is None:
