@@ -134,6 +134,18 @@ export type FotoDrop = {
   ajustes?: AjustesFoto; editada?: boolean;
 };
 
+// ─── API externa (Muse) ───
+export type ApiCredencial = {
+  id: number; client_id: string; nome: string | null; secret_final: string; escopos: string[];
+  criado_em: string; ultimo_uso: string | null; revogado_em: string | null; ativa: boolean;
+  dias: number | null; trocar: boolean;
+};
+export type ApiAcesso = { criado_em: string; cliente: string | null; metodo: string; rota: string; status: number; ip: string };
+export type ApiPainel = {
+  base_url: string; token_url: string; escopos: string[]; ttl_token_min: number;
+  credenciais: ApiCredencial[]; acessos: ApiAcesso[]; bloqueados: { ip: string; ate: number }[];
+};
+
 export const api = {
   // dashboard — período opcional (janela de vendas, YYYY-MM-DD)
   getDashboard: (desde?: string | null, ate?: string | null) => {
@@ -172,6 +184,11 @@ export const api = {
   // várias de uma vez: atribuir (na ordem dos ids; pecaId null = volta pra pasta) ou excluir
   loteFotosDrop: (dropId: number, acao: 'atribuir' | 'excluir', ids: number[], pecaId: number | null = null) =>
     http.post<{ drop_id: number; fotos: FotoDrop[] }>(`/drops/${dropId}/fotos/lote`, { acao, ids, peca_id: pecaId }),
+  // API externa (só leitura) do Muse — painel de credenciais
+  apiExternaPainel: () => http.get<ApiPainel>('/brecho/api-externa'),
+  apiExternaCriar: (substituir: boolean) =>
+    http.post<{ credencial: ApiCredencial; client_secret: string }>('/brecho/api-externa/credenciais', { nome: 'Muse', substituir }),
+  apiExternaRevogar: (id: number) => http.post<ApiCredencial>(`/brecho/api-externa/credenciais/${id}/revogar`, {}),
 
   // drops
   listDrops: () => http.get<{ drops: Drop[] }>('/drops'),

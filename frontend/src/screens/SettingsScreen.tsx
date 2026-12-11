@@ -2,10 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { RootStackParamList } from '@/navigation/RootNavigator';
 import { type Cores } from '@/theme';
 import { useTheme } from '@/theme-context';
 import { useI18n, LANGS } from '@/i18n';
-import { Aparece, Botao, Card } from '@/ui/components';
+import { Aparece, Botao, Card, CartaoTocavel } from '@/ui/components';
 import { LoadingDog } from '@/ui/LoadingDog';
 import { OTA_VERSION, rodandoDeUpdate } from '@/constants/otaVersion';
 
@@ -91,6 +94,7 @@ export function SettingsScreen() {
   const { t, lang, setLang } = useI18n();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [ota, setOta] = useState<EstadoOta>('checando');
 
   // ao abrir: pergunta ao servidor de OTA se tem versão mais nova que a que está rodando
@@ -167,6 +171,23 @@ export function SettingsScreen() {
             ))}
           </View>
         </Card>
+      </Aparece>
+
+      {/* Integrações: API só leitura que o Muse usa pra montar os posts */}
+      <Aparece delay={100}>
+        <Text style={[styles.secao, { marginTop: 6 }]}>{t('settings.integrations')}</Text>
+      </Aparece>
+      <Aparece delay={110}>
+        <CartaoTocavel onPress={() => nav.navigate('ApiExterna')} style={styles.linhaCard}>
+          <View style={styles.iconeBox}>
+            <Ionicons name="key-outline" size={20} color={colors.marca} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.cardTitulo}>{t('settings.api')}</Text>
+            <Text style={styles.cardSub}>{t('settings.api.sub')}</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.textoFraco} />
+        </CartaoTocavel>
       </Aparece>
 
       {/* atualização OTA: só aparece quando há versão nova esperando (ou baixando) */}

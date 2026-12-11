@@ -18,6 +18,7 @@ from fastapi.responses import Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+import api_externa
 import drops
 import fotos_drop
 import history
@@ -37,11 +38,45 @@ init_db()
 app.mount("/uploads", StaticFiles(directory=str(settings.UPLOADS_DIR)), name="uploads")
 mgr = RunManager()
 
+# API externa SÓ LEITURA (/v1) pro Muse — OAuth 2.0 Client Credentials. O middleware fica POR FORA
+# do CORS (registrado depois = mais externo): recusa o preflight e tira os Access-Control-* de /v1.
 fotos_drop.init()
+api_externa.init()
+app.include_router(api_externa.router)
+app.add_exception_handler(api_externa.ApiErro, api_externa.handler_erro)
+
+
+@app.middleware("http")
+async def _api_externa_mw(request, call_next):
+    return await api_externa.middleware(request, call_next)
+
 
 def auth(authorization: str = Header(None)):
     if authorization != f"Bearer {settings.API_TOKEN}":
         raise HTTPException(401, "token inválido")
+
+
+# ─────────────── painel da API externa (no app, com o token do app) ───────────────
+@app.get("/brecho/api-externa", dependencies=[Depends(auth)])
+async def api_externa_painel():
+    return api_externa.painel()
+
+
+@app.post("/brecho/api-externa/credenciais", dependencies=[Depends(auth)])
+async def api_externa_criar(payload: dict = None):
+    p = payload or {}
+    try:
+        return api_externa.criar_credencial(p.get("nome"), bool(p.get("substituir")))
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/brecho/api-externa/credenciais/{cred_id}/revogar", dependencies=[Depends(auth)])
+async def api_externa_revogar(cred_id: int):
+    r = api_externa.revogar_credencial(cred_id)
+    if not r:
+        raise HTTPException(404, "credencial não encontrada")
+    return r
 
 
 # ───────────────────────────── geral ─────────────────────────────

@@ -19,6 +19,7 @@ import { RunScreen } from '@/screens/RunScreen';
 import { HistoricoScreen } from '@/screens/HistoricoScreen';
 import { InstagramLoginScreen } from '@/screens/InstagramLoginScreen';
 import { ContaInstagramScreen } from '@/screens/ContaInstagramScreen';
+import { ApiExternaScreen } from '@/screens/ApiExternaScreen';
 import { CalendarioScreen } from '@/screens/CalendarioScreen';
 import { SettingsScreen } from '@/screens/SettingsScreen';
 
@@ -38,6 +39,7 @@ export type RootStackParamList = {
   InstagramLogin: { label?: string; senha?: string } | undefined;
   Calendario: undefined;
   Settings: undefined;
+  ApiExterna: undefined;
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -97,6 +99,7 @@ export function RootNavigator() {
         <Stack.Screen name="ContaInstagram" component={ContaInstagramScreen} options={{ title: t('nav.account') }} />
         <Stack.Screen name="InstagramLogin" component={InstagramLoginScreen} options={{ title: t('nav.instagram') }} />
         <Stack.Screen name="Settings" component={SettingsScreen} options={{ title: t('nav.settings') }} />
+        <Stack.Screen name="ApiExterna" component={ApiExternaScreen} options={{ title: t('nav.api') }} />
       </Stack.Navigator>
       <BarraScraperGlobal onAbrir={(runId) => {
         if (navigationRef.isReady()) navigationRef.navigate('Run', { runId, nome: 'Raspando o brechó' });
