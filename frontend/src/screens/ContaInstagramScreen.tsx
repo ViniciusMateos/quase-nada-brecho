@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView,
   StyleSheet, Text, TextInput, TouchableOpacity, View,
@@ -11,6 +11,8 @@ import { type Cores } from '@/theme';
 import { useTheme } from '@/theme-context';
 import { useI18n } from '@/i18n';
 import { Aparece, Botao, Card } from '@/ui/components';
+import { IndicadorSalvo } from '@/ui/IndicadorSalvo';
+import { useAutoSalvar } from '@/lib/autoSalvar';
 import type { RootStackParamList } from '@/navigation/RootNavigator';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
@@ -42,22 +44,49 @@ export function ContaInstagramScreen() {
     ]);
   }
 
-  function abrirAdd() { setVerSenha(false); setModal({ aberto: true, editando: false, usuario: '', senha: '', orig: '' }); }
-  function abrirEdit(c: Credencial) { setVerSenha(false); setModal({ aberto: true, editando: true, usuario: c.usuario, senha: c.senha, orig: c.usuario }); }
-  function fecharModal() { setModal((m) => ({ ...m, aberto: false })); }
-
-  async function salvar() {
-    const u = modal.usuario.trim().replace(/^@/, '');
-    if (!u) { Alert.alert(t('common.oops'), t('conta.needUser')); return; }
-    if (!modal.senha) { Alert.alert(t('common.oops'), t('conta.needPass')); return; }
-    try {
-      // renomeou o usuário? apaga a credencial antiga (a chave é o usuário) antes de salvar a nova
-      if (modal.editando && modal.orig && modal.orig.toLowerCase() !== u.toLowerCase()) {
-        await removerCredencial(modal.orig);
+  // SEM botão de salvar: com usuário + senha preenchidos, salva sozinho no aparelho (0,8 s depois de
+  // parar de digitar) e fechar salva o que faltou. `salvoComo` = usuário com que a credencial está
+  // gravada agora (a chave é o usuário: renomear apaga a antiga).
+  const salvoComo = useRef('');
+  type CamposCred = { usuario: string; senha: string };
+  // continua com o valor depois de fechar (o salvarAgora do fechar ainda precisa dele)
+  const camposCred = useMemo<CamposCred>(
+    () => ({ usuario: modal.usuario, senha: modal.senha }),
+    [modal.usuario, modal.senha],
+  );
+  const auto = useAutoSalvar<CamposCred>({
+    ativo: modal.aberto,
+    valor: camposCred,
+    chave: (c) => JSON.stringify({ u: c.usuario.trim().replace(/^@/, ''), s: c.senha }),
+    podeSalvar: (c) => !!c.usuario.trim().replace(/^@/, '') && !!c.senha,
+    salvar: async (c) => {
+      const u = c.usuario.trim().replace(/^@/, '');
+      if (salvoComo.current && salvoComo.current.toLowerCase() !== u.toLowerCase()) {
+        await removerCredencial(salvoComo.current);
       }
-      await salvarCredencial({ usuario: u, senha: modal.senha });
-      fecharModal(); await carregar();
-    } catch { Alert.alert(t('common.oops'), t('conta.saveFail')); }
+      await salvarCredencial({ usuario: u, senha: c.senha });
+      salvoComo.current = u;
+    },
+  });
+
+  function abrirAdd() {
+    setVerSenha(false);
+    salvoComo.current = '';
+    auto.marcarSalvo({ usuario: '', senha: '' });
+    setModal({ aberto: true, editando: false, usuario: '', senha: '', orig: '' });
+  }
+  function abrirEdit(c: Credencial) {
+    setVerSenha(false);
+    salvoComo.current = c.usuario;
+    auto.marcarSalvo({ usuario: c.usuario, senha: c.senha });
+    setModal({ aberto: true, editando: true, usuario: c.usuario, senha: c.senha, orig: c.usuario });
+  }
+  function fecharModal() {
+    setModal((m) => ({ ...m, aberto: false }));
+    auto.salvarAgora().then((ok) => {
+      if (!ok) Alert.alert(t('common.oops'), t('conta.saveFail'));
+      carregar();
+    });
   }
 
   return (
@@ -100,9 +129,17 @@ export function ContaInstagramScreen() {
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalWrap}>
           <Pressable style={StyleSheet.absoluteFill} onPress={fecharModal} />
           <Pressable style={styles.modalCard} onPress={() => Keyboard.dismiss()}>
-            <Text style={styles.modalTitulo}>
-              {modal.editando ? t('conta.editTitle', { u: modal.usuario }) : t('conta.newTitle')}
-            </Text>
+            <View style={styles.modalTopo}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={styles.modalTitulo}>
+                  {modal.editando ? t('conta.editTitle', { u: modal.usuario }) : t('conta.newTitle')}
+                </Text>
+                <IndicadorSalvo estado={auto.estado} />
+              </View>
+              <TouchableOpacity onPress={fecharModal} hitSlop={10}>
+                <Ionicons name="close" size={24} color={colors.textoFraco} />
+              </TouchableOpacity>
+            </View>
             <TextInput style={styles.input} placeholder={t('conta.userPlaceholder')} placeholderTextColor={colors.textoFraco}
               autoCapitalize="none" autoCorrect={false} value={modal.usuario}
               onChangeText={(v) => setModal((m) => ({ ...m, usuario: v }))} />
@@ -115,10 +152,6 @@ export function ContaInstagramScreen() {
               </TouchableOpacity>
             </View>
             <Text style={styles.modalDica}>{t('conta.passHint')}</Text>
-            <View style={styles.modalBtns}>
-              <View style={{ flex: 1 }}><Botao title={t('common.cancel')} cor={colors.card2} txtCor={colors.texto} onPress={fecharModal} /></View>
-              <View style={{ flex: 1 }}><Botao title={t('common.save')} onPress={salvar} /></View>
-            </View>
           </Pressable>
         </KeyboardAvoidingView>
       </Modal>
@@ -144,5 +177,5 @@ const makeStyles = (colors: Cores) => StyleSheet.create({
   senhaInput: { flex: 1, color: colors.texto, padding: 12 },
   olhoBtn: { padding: 8 },
   modalDica: { color: colors.textoFraco, fontSize: 11, lineHeight: 15 },
-  modalBtns: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  modalTopo: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
 });

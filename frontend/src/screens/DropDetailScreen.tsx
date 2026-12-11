@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert, FlatList, Modal, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
@@ -17,6 +17,8 @@ import { EditorPeca } from '@/ui/EditorPeca';
 import { MenuContexto } from '@/ui/MenuContexto';
 import { CampoData } from '@/ui/CampoData';
 import { LoadingDog, TelaCarregando } from '@/ui/LoadingDog';
+import { IndicadorSalvo } from '@/ui/IndicadorSalvo';
+import { useAutoSalvar } from '@/lib/autoSalvar';
 import type { RootStackParamList } from '@/navigation/RootNavigator';
 
 type R = RouteProp<RootStackParamList, 'DropDetail'>;
@@ -50,7 +52,6 @@ export function DropDetailScreen() {
   const [nome, setNome] = useState('');
   const [data, setData] = useState('');
   const [status, setStatus] = useState('rascunho');
-  const [salvando, setSalvando] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [adicionando, setAdicionando] = useState(false);
@@ -60,10 +61,35 @@ export function DropDetailScreen() {
 
   useEffect(() => { baseUrl().then(setBase); }, []);
 
+  // data/status salvam SOZINHOS (sem botão): mexeu → salva 0,6 s depois; sair da tela salva o que faltou
+  type CamposDrop = { nome: string; data: string; status: string };
+  const camposDrop = useMemo<CamposDrop | null>(() => (drop ? { nome, data, status } : null), [drop, nome, data, status]);
+  const auto = useAutoSalvar<CamposDrop>({
+    ativo: !!drop,
+    valor: camposDrop,
+    atraso: 600,
+    chave: (c) => JSON.stringify({ nome: c.nome.trim() || 'Drop', data: c.data.trim() || null, status: c.status }),
+    salvar: async (c) => {
+      await api.editDrop(params.dropId, { nome: c.nome.trim() || 'Drop', data: c.data.trim() || null, status: c.status });
+    },
+  });
+  const autoRef = useRef(auto);
+  autoRef.current = auto;
+  useEffect(() => () => { autoRef.current.salvarAgora(); }, []);   // saiu da tela → salva o pendente
+
+  // os campos do drop são do usuário depois do 1º carregamento — recarregar (voltar do editor de
+  // peça, etc.) não pode sobrescrever o que ele acabou de mexer e ainda está salvando
+  const carregouCampos = useRef(false);
   const carregar = useCallback(() => {
     return Promise.all([
       api.getDrop(params.dropId).then((d) => {
-        setDrop(d); setNome(d.nome); setData(d.data ?? ''); setStatus(d.status);
+        setDrop(d);
+        if (!carregouCampos.current) {
+          carregouCampos.current = true;
+          const c = { nome: d.nome, data: d.data ?? '', status: d.status };
+          setNome(c.nome); setData(c.data); setStatus(c.status);
+          autoRef.current.marcarSalvo(c);
+        }
       }).catch(() => setDrop(null)),
       api.listPecas().then((r) => setTodas(r.pecas)).catch(() => setTodas([])),
     ]);
@@ -72,24 +98,15 @@ export function DropDetailScreen() {
 
   const img = (u: string | null) => (u ? { uri: /^https?:/.test(u) ? u : `${base}${u}` } : undefined);
 
-  async function salvar() {
-    setSalvando(true);
-    try {
-      await api.editDrop(params.dropId, { nome: nome.trim() || 'Drop', data: data.trim() || null, status });
-      nav.goBack();   // salvou → volta pra lista de drops
-    } catch {
-      Alert.alert(t('drops.errorTitle'), t('drops.saveError'));
-    } finally {
-      setSalvando(false);
-    }
-  }
-
   function excluir() {
     Alert.alert(t('drops.deleteDrop'), t('drops.deleteMsg'), [
       { text: t('drops.cancel'), style: 'cancel' },
       {
         text: t('drops.delete'), style: 'destructive',
-        onPress: async () => { try { await api.delDrop(params.dropId); nav.goBack(); } catch {} },
+        onPress: async () => {
+          auto.marcarSalvo({ nome, data, status });   // não salva o drop que está sendo apagado
+          try { await api.delDrop(params.dropId); nav.goBack(); } catch {}
+        },
       },
     ]);
   }
@@ -136,6 +153,7 @@ export function DropDetailScreen() {
         ListHeaderComponent={
           <Aparece>
             <View style={styles.card}>
+              <View style={styles.autoRow}><IndicadorSalvo estado={auto.estado} /></View>
               <CampoData label={t('drops.date')} valor={data} onChange={setData} />
               <Text style={styles.label}>{t('drops.status')}</Text>
               <View style={styles.statusRow}>
@@ -148,8 +166,7 @@ export function DropDetailScreen() {
                   </TouchableOpacity>
                 ))}
               </View>
-              <View style={{ height: 12 }} />
-              <Botao title={t('drops.saveDrop')} onPress={salvar} loading={salvando} />
+              <View style={{ height: 6 }} />
               <TouchableOpacity style={styles.excluirInline} onPress={excluir}>
                 <Ionicons name="trash-outline" size={15} color={colors.erro} />
                 <Text style={styles.excluirTxt}>{t('drops.deleteDrop')}</Text>
@@ -273,6 +290,7 @@ export function DropDetailScreen() {
 const makeStyles = (colors: Cores) => StyleSheet.create({
   tela: { flex: 1, backgroundColor: colors.bg },
   card: { backgroundColor: colors.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: colors.border, marginBottom: 12 },
+  autoRow: { flexDirection: 'row', justifyContent: 'flex-end', marginBottom: -4 },
   label: { color: colors.textoFraco, fontSize: 12, fontWeight: '700', marginBottom: 6, marginTop: 10, textTransform: 'uppercase' },
   input: { backgroundColor: colors.card2, color: colors.texto, borderRadius: 10, padding: 12, borderWidth: 1, borderColor: colors.border },
   statusRow: { flexDirection: 'row', gap: 8 },

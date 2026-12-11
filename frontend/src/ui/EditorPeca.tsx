@@ -16,6 +16,8 @@ import { useTheme } from '@/theme-context';
 import { Botao } from '@/ui/components';
 import { BottomSheet } from '@/ui/BottomSheet';
 import { CampoData } from '@/ui/CampoData';
+import { IndicadorSalvo } from '@/ui/IndicadorSalvo';
+import { useAutoSalvar } from '@/lib/autoSalvar';
 
 // data de hoje em YYYY-MM-DD (local, não UTC)
 const hojeISO = () => {
@@ -27,7 +29,7 @@ import type { RootStackParamList } from '@/navigation/RootNavigator';
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
 // Ao focar QUALQUER campo, rola o editor pra deixar o campo acima do teclado (a sheet já sobe
-// o rodapé Salvar/Excluir). Fornecido pelo EditorPeca e consumido pelo <Campo> e pelos inputs.
+// o rodapé Excluir). Fornecido pelo EditorPeca e consumido pelo <Campo> e pelos inputs.
 const RevelarCtx = createContext<(target?: number | null) => void>(() => {});
 
 const num = (t: string) => {
@@ -103,7 +105,12 @@ function paraForm(p: Peca): Form {
   };
 }
 
-// Campos que vão pro backend ao salvar (usado pelo Salvar e pelo Dividir, que salva antes de dividir).
+// foto escolhida no aparelho que ainda precisa subir (URL http = já está no servidor)
+const fotoPendente = (f: Form) => (f.fotoLocal && !/^https?:/.test(f.fotoLocal) ? f.fotoLocal : null);
+// peça NOVA só é criada quando já tem algo de verdade (abrir "nova" e fechar não cria lixo nem gasta #p)
+const temConteudo = (f: Form) => f.nome.trim().length >= 2 || !!fotoPendente(f) || num(f.venda) > 0;
+
+// Campos que vão pro backend ao salvar (salvamento automático e o Dividir, que salva antes de dividir).
 function camposDoForm(form: Form): PecaCampos {
   return {
     nome: form.nome.trim(), item: form.item.trim(), tamanho: form.tamanho.trim(),
@@ -164,7 +171,8 @@ function gerarTemplate(f: Form): string {
 }
 
 // Sheet de edição/criação de peça — compartilhado por todas as telas (Peças e Drops).
-// `visible` abre; `peca` = null cria uma nova. Ao salvar/excluir chama onSaved().
+// `visible` abre; `peca` = null cria uma nova. SEM botão de salvar: cada alteração salva sozinha
+// (0,8 s depois de parar de mexer) e fechar salva o que faltou. Ao fechar/excluir chama onSaved().
 export function EditorPeca({
   visible, peca, onClose, onSaved,
 }: { visible: boolean; peca: Peca | null; onClose: () => void; onSaved: () => void }) {
@@ -176,7 +184,6 @@ export function EditorPeca({
   const [drops, setDrops] = useState<DropResumo[]>([]);
   const [historico, setHistorico] = useState<EventoPeca[] | null>(null);
   const [base, setBase] = useState('');
-  const [salvando, setSalvando] = useState(false);
   const [dividir, setDividir] = useState<{ nome: string; venda: string; data: string } | null>(null);
   const [dividindo, setDividindo] = useState(false);
   const [mostrarMedida, setMostrarMedida] = useState(false);
@@ -200,11 +207,55 @@ export function EditorPeca({
     }, 140);
   }, []);
 
+  // ─── salvamento automático ───
+  const idCriado = useRef<number | null>(null);        // peça nova já criada nesta sessão do editor
+  const fotoEnviada = useRef<string | null>(null);     // foto local que já subiu
+  const camposSalvos = useRef<string>('');             // JSON dos campos que o backend já tem
+  const auto = useAutoSalvar<Form>({
+    ativo: visible,
+    valor: form,
+    chave: (f) => JSON.stringify({ c: camposDoForm(f), foto: fotoPendente(f) }),
+    podeSalvar: (f) => !!(f.id ?? idCriado.current) || temConteudo(f),
+    salvar: async (f) => {
+      const campos = camposDoForm(f);
+      const kc = JSON.stringify(campos);
+      let id = f.id ?? idCriado.current;
+      if (!id) {
+        const p = await api.addPeca(campos);
+        id = p.id;
+        idCriado.current = p.id;
+        setForm((cur) => (cur ? { ...cur, id: p.id, codigo: p.num ?? cur.codigo } : cur));
+        camposSalvos.current = kc;
+      } else if (kc !== camposSalvos.current) {
+        await api.editPeca(id, campos);
+        camposSalvos.current = kc;
+      }
+      const foto = fotoPendente(f);
+      if (foto && foto !== fotoEnviada.current) {
+        await api.uploadImagem(id, await fotoParaUpload(foto));
+        fotoEnviada.current = foto;
+      }
+    },
+  });
+
+  // fecha na hora e salva o que faltou em segundo plano; a lista recarrega depois do save
+  function fechar() {
+    onClose();
+    auto.salvarAgora().then((ok) => {
+      if (!ok) Alert.alert(t('editor.oops'), t('editor.saveFailed'));
+      onSaved();
+    });
+  }
+
   useEffect(() => { baseUrl().then(setBase); }, []);
   useEffect(() => {
     if (visible) {
       const f = peca ? paraForm(peca) : { ...FORM_VAZIO };
       setForm(f);
+      idCriado.current = null;
+      fotoEnviada.current = null;
+      camposSalvos.current = JSON.stringify(camposDoForm(f));
+      auto.marcarSalvo(f);
       setDividir(null);
       setMostrarMedida(f.medidas.length > 0);
       api.listDropsTodos().then((r) => setDrops(r.drops)).catch(() => {});
@@ -224,7 +275,7 @@ export function EditorPeca({
   function irPraDrop(drop_id: number | null, postado_em: string | null) {
     const d = dropDaPeca(drop_id, postado_em);
     if (!d) return;
-    onClose();
+    fechar();
     if (d.tipo === 'manual' && d.id != null) nav.navigate('DropDetail', { dropId: d.id, nome: `Drop ${d.numero}` });
     else nav.navigate('HistoricoDrop', { data: d.data, titulo: `Drop ${d.numero}` });
   }
@@ -249,23 +300,6 @@ export function EditorPeca({
     ]);
   }
 
-  async function salvar() {
-    if (!form) return;
-    const campos = camposDoForm(form);
-    setSalvando(true);
-    try {
-      const p = form.id ? await api.editPeca(form.id, campos) : await api.addPeca(campos);
-      if (form.fotoLocal && !/^https?:/.test(form.fotoLocal)) {
-        await api.uploadImagem(p.id, await fotoParaUpload(form.fotoLocal));
-      }
-      onClose(); onSaved();
-    } catch {
-      Alert.alert(t('editor.oops'), t('editor.saveFailed'));
-    } finally {
-      setSalvando(false);
-    }
-  }
-
   // "Dividir conjunto": salva o que estava editando, separa a parte vendida numa peça nova e fecha
   async function fazerDivisao() {
     if (!form?.id || !dividir) return;
@@ -273,10 +307,7 @@ export function EditorPeca({
     if (!dividir.nome.trim() || parte <= 0 || parte >= num(form.venda)) return;
     setDividindo(true);
     try {
-      await api.editPeca(form.id, camposDoForm(form));
-      if (form.fotoLocal && !/^https?:/.test(form.fotoLocal)) {
-        await api.uploadImagem(form.id, await fotoParaUpload(form.fotoLocal));
-      }
+      if (!(await auto.salvarAgora())) throw new Error('save');
       await api.dividirPeca(form.id, { nome: dividir.nome.trim(), venda: parte, vendida_em: dividir.data || hojeISO() });
       onClose(); onSaved();
     } catch {
@@ -292,7 +323,10 @@ export function EditorPeca({
       { text: t('editor.cancel'), style: 'cancel' },
       {
         text: t('editor.delete'), style: 'destructive',
-        onPress: async () => { try { await api.delPeca(form.id!); onClose(); onSaved(); } catch {} },
+        onPress: async () => {
+          auto.marcarSalvo(form);   // nada de salvar o que está sendo apagado
+          try { await api.delPeca(form.id!); onClose(); onSaved(); } catch {}
+        },
       },
     ]);
   }
@@ -301,18 +335,16 @@ export function EditorPeca({
   const previa = form?.fotoLocal ?? (imgUrl ? (/^https?:/.test(imgUrl) ? imgUrl : `${base}${imgUrl}`) : null);
 
   return (
-    <BottomSheet visible={visible} onClose={onClose}
-      footer={form ? (
-        <>
-          <Botao title={t('editor.save')} onPress={salvar} loading={salvando} />
-          {form.id ? (
-            <Botao title={t('editor.deleteItem')} cor={colors.card2} txtCor={colors.erro} onPress={excluir} />
-          ) : null}
-        </>
+    <BottomSheet visible={visible} onClose={fechar}
+      footer={form?.id ? (
+        <Botao title={t('editor.deleteItem')} cor={colors.card2} txtCor={colors.erro} onPress={excluir} />
       ) : undefined}>
       <View style={styles.topo}>
-        <Text style={styles.titulo}>{form?.id ? t('editor.editTitle') : t('editor.newTitle')}</Text>
-        <TouchableOpacity onPress={onClose} hitSlop={10}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={styles.titulo}>{form?.id ? t('editor.editTitle') : t('editor.newTitle')}</Text>
+          <IndicadorSalvo estado={auto.estado} />
+        </View>
+        <TouchableOpacity onPress={fechar} hitSlop={10}>
           <Ionicons name="close" size={24} color={colors.textoFraco} />
         </TouchableOpacity>
       </View>
