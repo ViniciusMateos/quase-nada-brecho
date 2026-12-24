@@ -4,7 +4,8 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
-import { api } from '@/lib/api';
+import { api, SituacaoInsta } from '@/lib/api';
+import { haQuanto } from '@/lib/insta';
 import { type Cores } from '@/theme';
 import { useTheme } from '@/theme-context';
 import { useI18n } from '@/i18n';
@@ -23,16 +24,19 @@ export function HubScreen() {
   const [pecas, setPecas] = useState<number | null>(null);
   const [semDrop, setSemDrop] = useState(0);
   const [drops, setDrops] = useState<number | null>(null);
+  const [esperando, setEsperando] = useState<number | null>(null);      // gente na fila sem resposta
+  const [insta, setInsta] = useState<SituacaoInsta | null>(null);       // a checagem automática
   const [erro, setErro] = useState(false);
 
   const carregar = useCallback(async () => {
+    api.fila().then((f) => { setEsperando(f.esperando); setInsta(f.situacao); }).catch(() => {});
     try {
       // total de drops = unificado (manuais + os publicados que vieram do Insta),
       // igual a tela de Drops — não só a tabela manual
       const [p, d] = await Promise.all([api.listPecas(), api.listDropsTodos()]);
       setPecas(p.pecas.length);
       // só peças do catálogo manual sem drop contam pro "gerar cronograma"
-      setSemDrop(p.pecas.filter((x) => x.drop_id == null && x.origem === 'manual').length);
+      setSemDrop(p.pecas.filter((x) => x.drop_id == null && x.origem === 'manual' && !x.rascunho).length);
       setDrops(d.drops.length);
       setErro(false);
     } catch {
@@ -73,6 +77,12 @@ export function HubScreen() {
           sub={pecas == null ? t('hub.loading') : t('hub.pecas.sub', { n: pecas })}
           onPress={() => nav.navigate('Pecas')} />
       </Aparece>
+      <Aparece delay={60}>
+        <MenuCard colors={colors} styles={styles} icone="people" titulo={t('hub.fila')} selo={esperando ?? 0}
+          sub={esperando == null ? t('hub.loading') : esperando === 0 ? t('hub.fila.none')
+            : t(esperando === 1 ? 'hub.fila.one' : 'hub.fila.n', { n: esperando })}
+          onPress={() => nav.navigate('Fila')} />
+      </Aparece>
       <Aparece delay={80}>
         <MenuCard colors={colors} styles={styles} icone="albums" titulo={t('hub.drops')}
           sub={drops == null ? t('hub.loading') : t('hub.drops.sub', { n: drops })}
@@ -87,20 +97,19 @@ export function HubScreen() {
           sub={t('hub.calendar.sub')} onPress={() => nav.navigate('Calendario')} />
       </Aparece>
       <Aparece delay={160}>
-        <MenuCard colors={colors} styles={styles} icone="sync" titulo={t('hub.sync')}
-          sub={t('hub.sync.sub')} onPress={() => nav.navigate('Sincronizar')} />
-      </Aparece>
-      <Aparece delay={200}>
         <MenuCard colors={colors} styles={styles} icone="time" titulo={t('hub.history')}
-          sub={t('hub.history.sub')} onPress={() => nav.navigate('Historico')} />
+          sub={!insta ? t('hub.history.sub') : !insta.conectado ? t('insta.off') : insta.erro ? t('hub.history.problem')
+            : insta.ultima ? t('hub.history.checked', { q: haQuanto(insta.ultima, insta.agora, t) }) : t('hub.history.sub')}
+          alerta={!!insta && (!insta.conectado || !!insta.erro)}
+          onPress={() => nav.navigate('Mudancas')} />
       </Aparece>
       </ScrollView>
     </View>
   );
 }
 
-function MenuCard({ colors, styles, icone, titulo, sub, onPress }:
-  { colors: Cores; styles: ReturnType<typeof makeStyles>; icone: keyof typeof Ionicons.glyphMap; titulo: string; sub: string; onPress: () => void }) {
+function MenuCard({ colors, styles, icone, titulo, sub, selo, alerta, onPress }:
+  { colors: Cores; styles: ReturnType<typeof makeStyles>; icone: keyof typeof Ionicons.glyphMap; titulo: string; sub: string; selo?: number; alerta?: boolean; onPress: () => void }) {
   return (
     <CartaoTocavel onPress={onPress} style={styles.menu}>
       <View style={styles.iconeBox}>
@@ -108,8 +117,9 @@ function MenuCard({ colors, styles, icone, titulo, sub, onPress }:
       </View>
       <View style={{ flex: 1 }}>
         <Text style={styles.menuTitulo}>{titulo}</Text>
-        <Text style={styles.menuSub}>{sub}</Text>
+        <Text style={[styles.menuSub, alerta && { color: colors.alerta }]}>{sub}</Text>
       </View>
+      {selo ? <View style={styles.selo}><Text style={styles.seloTxt}>{selo}</Text></View> : null}
       <Ionicons name="chevron-forward" size={20} color={colors.textoFraco} />
     </CartaoTocavel>
   );
@@ -126,6 +136,8 @@ const makeStyles = (colors: Cores) => StyleSheet.create({
   aviso: { borderWidth: 1, borderRadius: 12, padding: 14, backgroundColor: colors.card },
   menu: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   iconeBox: { width: 44, height: 44, borderRadius: 12, backgroundColor: colors.card2, alignItems: 'center', justifyContent: 'center' },
+  selo: { minWidth: 24, height: 24, borderRadius: 12, backgroundColor: colors.marca, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 7 },
+  seloTxt: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
   menuTitulo: { color: colors.texto, fontSize: 18, fontWeight: '700' },
   menuSub: { color: colors.textoFraco, fontSize: 13, marginTop: 2 },
 });

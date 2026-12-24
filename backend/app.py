@@ -14,17 +14,20 @@ import uuid
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, UploadFile, File, WebSocket
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 import api_externa
 import drops
 import fotos_drop
+import garimpos
 import history
+import instagram_leitura
 import liveactivity
 import notify
 import pecas
+import postagem
 import scraper
 import settings
 from db import init_db
@@ -38,10 +41,14 @@ init_db()
 app.mount("/uploads", StaticFiles(directory=str(settings.UPLOADS_DIR)), name="uploads")
 mgr = RunManager()
 
-# API externa SÓ LEITURA (/v1) pro Muse — OAuth 2.0 Client Credentials. O middleware fica POR FORA
-# do CORS (registrado depois = mais externo): recusa o preflight e tira os Access-Control-* de /v1.
+# API externa (/v1) pro Muse — OAuth 2.0 Client Credentials: lê tudo e, com credencial própria, registra
+# garimpo. O middleware fica POR FORA do CORS (registrado depois = mais externo): recusa o preflight e
+# tira os Access-Control-* de /v1.
 fotos_drop.init()
+garimpos.init()
 api_externa.init()
+postagem.init()
+instagram_leitura.init()
 app.include_router(api_externa.router)
 app.add_exception_handler(api_externa.ApiErro, api_externa.handler_erro)
 
@@ -49,6 +56,12 @@ app.add_exception_handler(api_externa.ApiErro, api_externa.handler_erro)
 @app.middleware("http")
 async def _api_externa_mw(request, call_next):
     return await api_externa.middleware(request, call_next)
+
+
+@app.on_event("startup")
+def _ligar_postagem():
+    postagem.ligar()        # relógio que publica os drops agendados na hora (só no servidor de verdade)
+    instagram_leitura.ligar()      # a cada 10 min: vendidas, fila dos comentários, números e fotos
 
 
 def auth(authorization: str = Header(None)):
@@ -66,7 +79,7 @@ async def api_externa_painel():
 async def api_externa_criar(payload: dict = None):
     p = payload or {}
     try:
-        return api_externa.criar_credencial(p.get("nome"), bool(p.get("substituir")))
+        return api_externa.criar_credencial(p.get("nome"), bool(p.get("substituir")), p.get("tipo") or "leitura")
     except ValueError as e:
         raise HTTPException(409, str(e))
 
@@ -95,7 +108,11 @@ async def dashboard(desde: str | None = None, ate: str | None = None):
 # ───────────────────────────── peças ─────────────────────────────
 @app.get("/brecho/pecas", dependencies=[Depends(auth)])
 async def listar_pecas():
-    return pecas.listar()
+    r = pecas.listar()
+    na_fila = instagram_leitura.resumo_por_peca()      # só aqui: a API externa usa o pecas.listar() puro
+    for p in r["pecas"]:
+        p["fila"] = na_fila.get(p["id"], 0)
+    return r
 
 
 @app.post("/brecho/pecas", dependencies=[Depends(auth)])
@@ -133,6 +150,24 @@ async def dividir_peca(peca_id: int, payload: dict):
         raise HTTPException(400, str(e))
 
 
+@app.post("/brecho/pecas/{peca_id}/completar", dependencies=[Depends(auth)])
+async def completar_peca(peca_id: int):
+    """Rascunho do garimpo vira peça de verdade (precisa de nome e preço de venda)."""
+    try:
+        p = pecas.completar(peca_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not p:
+        raise HTTPException(404, "peça não encontrada")
+    return p
+
+
+@app.get("/brecho/pecas/{peca_id}/garimpo-fotos", dependencies=[Depends(auth)])
+async def garimpo_fotos(peca_id: int):
+    """Prints que o Muse anexou (referência do garimpo, fora do carrossel do post)."""
+    return {"fotos": garimpos.fotos(peca_id)}
+
+
 @app.post("/brecho/pecas/{peca_id}/imagem", dependencies=[Depends(auth)])
 async def upload_imagem(peca_id: int, file: UploadFile = File(...)):
     if not pecas.obter(peca_id):
@@ -145,6 +180,67 @@ async def upload_imagem(peca_id: int, file: UploadFile = File(...)):
     with destino.open("wb") as f:
         shutil.copyfileobj(file.file, f)
     return pecas.set_imagem(peca_id, nome)
+
+
+@app.get("/mini/{arquivo}")
+async def miniatura(arquivo: str):
+    """Foto pequena pras listas (a inteira continua em /uploads, aberta do mesmo jeito)."""
+    if Path(arquivo).name != arquivo or arquivo.startswith("."):
+        raise HTTPException(404, "foto não encontrada")
+    cam = await asyncio.to_thread(fotos_drop.miniatura, arquivo)
+    if not cam:
+        raise HTTPException(404, "foto não encontrada")
+    return FileResponse(cam, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+
+
+# ─────────────── Instagram da loja: fila dos comentários, números e mensagem automática ───────────────
+async def _insta(fn, *args, **kw):
+    try:
+        return await asyncio.to_thread(fn, *args, **kw)
+    except instagram_leitura.Recusado as e:
+        raise HTTPException(409, str(e))
+
+
+@app.get("/brecho/pecas/{peca_id}/instagram", dependencies=[Depends(auth)])
+async def peca_instagram(peca_id: int):
+    """Curtidas, comentários e a fila dessa peça. {"post": null} = ainda sem post."""
+    return await _insta(instagram_leitura.da_peca, peca_id)
+
+
+@app.get("/brecho/fila", dependencies=[Depends(auth)])
+async def fila_do_brecho():
+    """Quem comentou "fila" em cada peça, por ordem de chegada."""
+    return await _insta(instagram_leitura.fila)
+
+
+@app.get("/brecho/insta", dependencies=[Depends(auth)])
+async def insta_situacao():
+    return await _insta(instagram_leitura.situacao)
+
+
+@app.post("/brecho/insta/conferir", dependencies=[Depends(auth)])
+async def insta_conferir():
+    """Confere agora em vez de esperar os 10 min."""
+    return await _insta(instagram_leitura.conferir_agora)
+
+
+@app.get("/brecho/insta/numeros", dependencies=[Depends(auth)])
+async def insta_numeros():
+    return await _insta(instagram_leitura.numeros)
+
+
+@app.get("/brecho/insta/mudancas", dependencies=[Depends(auth)])
+async def insta_mudancas():
+    """O que a checagem (e a raspagem) mudou nas peças nos últimos 45 dias + a situação da checagem."""
+    return await _insta(instagram_leitura.mudancas)
+
+
+@app.put("/brecho/insta/dm", dependencies=[Depends(auth)])
+async def insta_dm(payload: dict):
+    """{ligada?, texto?, texto_vendida?, responder?, texto_resposta?} — mensagem automática pra quem quer a peça
+    e a resposta no comentário depois dela."""
+    p = payload or {}
+    return await _insta(instagram_leitura.configurar_dm, *map(p.get, ("ligada", "texto", "texto_vendida", "responder", "texto_resposta")))
 
 
 # ───────────────────────────── drops ─────────────────────────────
@@ -189,6 +285,53 @@ async def remover_drop(drop_id: int):
     fotos_drop.remover_do_drop(drop_id)    # apaga os arquivos da pasta de fotos do drop
     drops.remover(drop_id)
     return {"ok": True}
+
+
+# ─────────────── postagem do drop no Instagram (API oficial; a fila é o postagem.py) ───────────────
+async def _postagem(fn, *args):
+    try:
+        return await asyncio.to_thread(fn, *args)
+    except postagem.Recusado as e:
+        raise HTTPException(409, str(e))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "pedido inválido")
+
+
+@app.get("/instagram/publicacao", dependencies=[Depends(auth)])
+async def instagram_publicacao():
+    """Conta conectada pra publicar, validade do acesso e cota do dia. O token nunca sai do servidor."""
+    return await asyncio.to_thread(postagem.situacao_conta)
+
+
+@app.get("/drops/{drop_id}/postagem", dependencies=[Depends(auth)])
+async def postagem_painel(drop_id: int):
+    r = await asyncio.to_thread(postagem.painel, drop_id)
+    if r is None:
+        raise HTTPException(404, "drop não encontrado")
+    return r
+
+
+@app.post("/drops/{drop_id}/postagem/agendar", dependencies=[Depends(auth)])
+async def postagem_agendar(drop_id: int, payload: dict):
+    """{publicar_em: epoch, pecas?: [ids]} — sem `pecas` agenda o drop inteiro."""
+    return await _postagem(postagem.agendar, drop_id, payload.get("publicar_em"), payload.get("pecas"))
+
+
+@app.post("/drops/{drop_id}/postagem/cancelar", dependencies=[Depends(auth)])
+async def postagem_cancelar(drop_id: int, payload: dict = None):
+    return await _postagem(postagem.cancelar, drop_id, (payload or {}).get("pecas"))
+
+
+@app.post("/drops/{drop_id}/postagem/testar", dependencies=[Depends(auth)])
+async def postagem_testar(drop_id: int, payload: dict):
+    """Ensaio com 1 peça: o Instagram aceita ou recusa, e nada é publicado."""
+    return await _postagem(postagem.testar, drop_id, payload.get("peca_id"))
+
+
+@app.post("/drops/{drop_id}/postagem/liberar", dependencies=[Depends(auth)])
+async def postagem_liberar(drop_id: int, payload: dict):
+    """Post apagado no Instagram: a peça volta a poder ser postada."""
+    return await _postagem(postagem.liberar, drop_id, payload.get("peca_id"))
 
 
 # ─────────────── fotos do drop: a pasta do drop + o carrossel de cada peça ───────────────

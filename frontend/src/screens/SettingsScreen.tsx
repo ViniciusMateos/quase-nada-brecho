@@ -190,6 +190,23 @@ export function SettingsScreen() {
         </CartaoTocavel>
       </Aparece>
 
+      {/* Manutenção: a raspagem pelo emulador virou reserva (a checagem do Instagram é automática) */}
+      <Aparece delay={115}>
+        <Text style={[styles.secao, { marginTop: 6 }]}>{t('settings.maintenance')}</Text>
+      </Aparece>
+      <Aparece delay={118}>
+        <CartaoTocavel onPress={() => nav.navigate('Sincronizar')} style={styles.linhaCard}>
+          <View style={styles.iconeBox}>
+            <Ionicons name="construct-outline" size={20} color={colors.marca} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.cardTitulo}>{t('settings.reserve')}</Text>
+            <Text style={styles.cardSub}>{t('settings.reserve.sub')}</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.textoFraco} />
+        </CartaoTocavel>
+      </Aparece>
+
       {/* atualização OTA: só aparece quando há versão nova esperando (ou baixando) */}
       {(ota === 'disponivel' || ota === 'baixando') && (
         <Aparece delay={120}>

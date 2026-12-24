@@ -32,6 +32,14 @@ export type Peca = {
   postado_em: string | null;
   vendida_em: string | null;      // data da venda (YYYY-MM-DD) — pro calendário
   venda_estimada: boolean;        // data chutada (backfill/scraper) → pede confirmação
+  // garimpo registrado pela API: entra como rascunho (fora de drop, dashboard e estoque) até completar
+  rascunho: boolean;
+  garimpo_id: number | null;
+  fonte: string | null;           // onde foi comprada (ex.: "Igreja Batista")
+  adquirida_em: string | null;    // YYYY-MM-DD
+  garimpo_nota: string | null;    // anotação interna: nunca vai pra legenda
+  nota_muse: string | null;       // nota que o Muse deixou no rascunho: idem, fica só de registro
+  fila?: number;                  // quantas pessoas comentaram "fila" no post (só vem no listPecas)
 };
 // histórico da peça: o que aconteceu com ela (vendida, preço mudou, nova…)
 export type EventoPeca = {
@@ -39,7 +47,7 @@ export type EventoPeca = {
   criado_em: string;           // 'YYYY-MM-DD HH:MM:SS' (UTC do SQLite)
   tipo: string | null;         // VENDIDA | ATUALIZADA | RELACIONADA | NOVA | CRIADA | DESMARCADA
   texto: string | null;        // mudanças ('preço R$20 → R$25'); pode ser vazio
-  origem: string;              // scraper | manual | histórico
+  origem: string;              // scraper | manual | histórico | garimpo | app
 };
 // prontidão da raspagem pelo emulador (painel "tá pronto pra rodar?")
 export type ContaProntidao = {
@@ -134,16 +142,88 @@ export type FotoDrop = {
   ajustes?: AjustesFoto; editada?: boolean;
 };
 
+// ─── postagem do drop no Instagram (API oficial; quem publica na hora é o servidor) ───
+export type StatusPostagem = 'pendente' | 'agendada' | 'publicando' | 'publicada' | 'falhou';
+export type PecaPostagem = {
+  peca_id: number; num: number | null; nome: string | null; legenda: string; fotos: string[]; n_fotos: number;
+  status: StatusPostagem; no_instagram: boolean;
+  bloqueio: string | null;        // por que não dá pra postar
+  avisos: string[]; pode_agendar: boolean;
+  publicar_em: number | null;     // epoch (s)
+  preparada: boolean;             // carrossel já montado no Instagram, só falta a hora
+  container_id: string | null; media_id: string | null; permalink: string | null;
+  publicada_em: number | null; erro: string | null; erro_tipo: string | null;
+};
+export type ContaPublicacao = { conectado: boolean; usuario: string | null; expira_em: number | null };
+export type PainelPostagem = {
+  drop_id: number; conta: ContaPublicacao; fotos_sem_peca: number; pecas: PecaPostagem[];
+  teste: { peca_id: number; estado: 'rodando' | 'ok' | 'erro'; msg: string } | null; agora: number;
+};
+export type ResultadoAgendar = {
+  lote: string | null; publicar_em: number;
+  agendadas: { peca_id: number; num: number | null; nome: string | null; n_fotos: number }[];
+  puladas: { peca_id: number; num: number | null; nome: string | null; motivo: string }[];
+};
+export type SituacaoPublicacao = ContaPublicacao & { cota: { usado: number; total: number } | null; erro: string | null };
+
+// ─── Instagram da loja: o servidor lê sozinho a cada 10 min ───
+export type ComentarioInsta = {
+  id: string; usuario: string | null; texto: string | null; criado_em: number | null;
+  fila: boolean; posicao: number | null;                  // posição na fila (só quem pediu)
+  resposta: string | null;                                // o que a loja respondeu no post
+  sumiu: boolean;                                         // apagado do post depois de lido
+  dm: 'enviando' | 'enviada' | 'falhou' | null; dm_erro: string | null;
+  resp: 'enviando' | 'enviada' | 'falhou' | null; resp_erro: string | null;      // a resposta automática no post
+};
+export type PostInsta = {
+  permalink: string; curtidas: number; comentarios: number;
+  escondidos: number;                                     // comentários que o Instagram conta e não mostra
+  publicado_em: number | null; dias_ate_vender: number | null; lista: ComentarioInsta[];
+};
+export type PecaFila = {
+  peca_id: number; nome: string | null; num: number | null; vendida: boolean; venda: number; imagem_url: string | null;
+  permalink: string; escondidos: number; fila: ComentarioInsta[]; esperando: number; ultimo: number;
+};
+export type MensagemAuto = {
+  ligada: boolean; problema: string | null; enviadas: number;
+  texto: string; padrao: string;                          // peça à venda
+  texto_vendida: string; padrao_vendida: string;          // peça que já saiu
+  responder: boolean; problema_resposta: string | null;   // depois do direct, responde o comentário
+  texto_resposta: string; padrao_resposta: string;
+};
+export type SituacaoInsta = {
+  conectado: boolean; rodando: boolean; ultima: number | null; erro: string | null; intervalo_min: number; agora: number;
+};
+export type MudancaInsta = {                              // o que o Instagram mudou numa peça
+  id: number; criado_em: string; tipo: string | null; texto: string | null;
+  origem: 'instagram' | 'scraper';                        // checagem automática | raspagem pelo emulador
+  peca_id: number; num: number | null; nome: string | null; vendida: boolean; imagem_url: string | null;
+};
+export type PainelFila = { pecas: PecaFila[]; esperando: number; dm: MensagemAuto; situacao: SituacaoInsta };
+export type NumerosInsta = {
+  seguidores: number | null; seguidores_dif: number | null; seguidores_desde: string | null; curtidas_media: number | null;
+  categorias: { item: string; pecas: number; curtidas: number | null; fila: number; vendidas_pct: number; preco: number | null; dias: number | null }[];
+  mais_curtidas: { peca_id: number; nome: string | null; num: number | null; curtidas: number; fila: number; vendida: boolean; dias: number | null; permalink: string }[];
+};
+
 // ─── API externa (Muse) ───
+export type ApiTipo = 'leitura' | 'escrita';
+export type ApiEscrita = {
+  id: number; criado_em: string; cliente: string | null; ip: string | null; garimpo_id: number | null;
+  pecas: number; total_cents: number; resultado: 'criado' | 'repetido'; fonte: string | null;
+};
 export type ApiCredencial = {
+  tipo: ApiTipo;
   id: number; client_id: string; nome: string | null; secret_final: string; escopos: string[];
   criado_em: string; ultimo_uso: string | null; revogado_em: string | null; ativa: boolean;
   dias: number | null; trocar: boolean;
+  chave_unica: boolean;        // false = par client_id + client_secret antigo (OAuth)
 };
 export type ApiAcesso = { criado_em: string; cliente: string | null; metodo: string; rota: string; status: number; ip: string };
 export type ApiPainel = {
   base_url: string; token_url: string; escopos: string[]; ttl_token_min: number;
   credenciais: ApiCredencial[]; acessos: ApiAcesso[]; bloqueados: { ip: string; ate: number }[];
+  garimpo_url: string; escopo_escrita: string; escritas: ApiEscrita[];
 };
 
 export const api = {
@@ -166,6 +246,10 @@ export const api = {
   // vendeu só uma parte de um conjunto: a parte vira peça vendida, o conjunto fica com o resto
   dividirPeca: (id: number, campos: { nome: string; venda: number; vendida_em?: string }) =>
     http.post<{ original: Peca; parte: Peca }>(`/brecho/pecas/${id}/dividir`, campos),
+  // rascunho do garimpo → peça de verdade (o servidor exige nome e preço de venda)
+  completarPeca: (id: number) => http.post<Peca>(`/brecho/pecas/${id}/completar`, {}),
+  // prints que o Muse anexou no garimpo: só referência, ficam fora do carrossel do post
+  garimpoFotos: (id: number) => http.get<{ fotos: string[] }>(`/brecho/pecas/${id}/garimpo-fotos`),
   prontidaoEmulador: () => http.get<Prontidao>('/scraper/emulador/prontidao'),
   // fotos do drop: a pasta do drop + o carrossel (ordenado) de cada peça
   listFotosDrop: (dropId: number) => http.get<{ drop_id: number; fotos: FotoDrop[] }>(`/drops/${dropId}/fotos`),
@@ -184,10 +268,29 @@ export const api = {
   // várias de uma vez: atribuir (na ordem dos ids; pecaId null = volta pra pasta) ou excluir
   loteFotosDrop: (dropId: number, acao: 'atribuir' | 'excluir', ids: number[], pecaId: number | null = null) =>
     http.post<{ drop_id: number; fotos: FotoDrop[] }>(`/drops/${dropId}/fotos/lote`, { acao, ids, peca_id: pecaId }),
-  // API externa (só leitura) do Muse — painel de credenciais
+  // postagem do drop no Instagram
+  postagemDrop: (dropId: number) => http.get<PainelPostagem>(`/drops/${dropId}/postagem`),
+  agendarPostagem: (dropId: number, publicarEm: number, pecas: number[]) =>
+    http.post<ResultadoAgendar>(`/drops/${dropId}/postagem/agendar`, { publicar_em: publicarEm, pecas }),
+  cancelarPostagem: (dropId: number, pecas?: number[]) =>
+    http.post<{ canceladas: number }>(`/drops/${dropId}/postagem/cancelar`, pecas ? { pecas } : {}),
+  testarPostagem: (dropId: number, pecaId: number) =>
+    http.post<unknown>(`/drops/${dropId}/postagem/testar`, { peca_id: pecaId }),
+  liberarPostagem: (dropId: number, pecaId: number) =>
+    http.post<{ ok: boolean }>(`/drops/${dropId}/postagem/liberar`, { peca_id: pecaId }),
+  situacaoPublicacao: () => http.get<SituacaoPublicacao>('/instagram/publicacao'),
+  // Instagram lido pelo servidor: fila dos comentários, números e mensagem automática
+  fila: () => http.get<PainelFila>('/brecho/fila'),
+  pecaInstagram: (id: number) => http.get<{ post: PostInsta | null }>(`/brecho/pecas/${id}/instagram`),
+  instaSituacao: () => http.get<SituacaoInsta>('/brecho/insta'),
+  instaMudancas: () => http.get<{ mudancas: MudancaInsta[]; situacao: SituacaoInsta }>('/brecho/insta/mudancas'),
+  instaConferir: () => http.post<SituacaoInsta>('/brecho/insta/conferir', {}),
+  instaNumeros: () => http.get<{ numeros: NumerosInsta | null }>('/brecho/insta/numeros'),
+  instaMensagem: (campos: { ligada?: boolean; texto?: string; texto_vendida?: string; responder?: boolean; texto_resposta?: string }) => http.put<MensagemAuto>('/brecho/insta/dm', campos),
+  // API externa do Muse — painel das chaves (uma de leitura, outra só pra registrar garimpo)
   apiExternaPainel: () => http.get<ApiPainel>('/brecho/api-externa'),
-  apiExternaCriar: (substituir: boolean) =>
-    http.post<{ credencial: ApiCredencial; client_secret: string }>('/brecho/api-externa/credenciais', { nome: 'Muse', substituir }),
+  apiExternaCriar: (tipo: ApiTipo, substituir: boolean) =>
+    http.post<{ credencial: ApiCredencial; client_secret: string }>('/brecho/api-externa/credenciais', { nome: 'Muse', tipo, substituir }),
   apiExternaRevogar: (id: number) => http.post<ApiCredencial>(`/brecho/api-externa/credenciais/${id}/revogar`, {}),
 
   // drops

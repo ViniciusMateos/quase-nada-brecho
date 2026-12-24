@@ -79,16 +79,34 @@ export function SincronizarScreen() {
   }
 
   const ativos = runs.filter((r) => ['rodando', 'iniciando'].includes(r.status));
+  // sem emulador ligado ou sem conta auxiliar livre não adianta tentar: o botão já diz o motivo
+  const trava = raspando ? null : !prontidao ? t('sync.blockedNoInfo') : !prontidao.pronto ? prontidao.resumo : null;
 
   return (
     <ScrollView style={styles.tela} contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: insets.bottom + 24 }}>
       <Aparece>
         <Card style={{ gap: 12 }}>
-          <Text style={styles.titulo}>{t('sync.card.title')}</Text>
-          <Text style={styles.desc}>{t('sync.card.desc')}</Text>
-          <Botao title={raspando ? t('sync.inProgress') : t('sync.update')}
-            onPress={() => rodar({}, t('sync.run.scrape'))} loading={iniciando} disabled={raspando || iniciando} />
-          <Text style={styles.hint}>{t('sync.hint')}</Text>
+          <View style={styles.readyTituloRow}>
+            <Ionicons name="logo-instagram" size={18} color={colors.marca} />
+            <Text style={styles.titulo}>{t('sync.autoTitle')}</Text>
+          </View>
+          <Text style={styles.desc}>{t('sync.autoDesc')}</Text>
+          <Text style={styles.link} onPress={() => nav.navigate('Mudancas')}>{t('sync.seeChanges')}</Text>
+        </Card>
+      </Aparece>
+
+      <Aparece delay={20}>
+        <Card style={{ gap: 12 }}>
+          <Text style={styles.titulo}>{t('sync.reserve')}</Text>
+          <Text style={styles.desc}>{t('sync.reserveDesc')}</Text>
+          <Botao title={raspando ? t('sync.inProgress') : t('sync.update')} cor={colors.card2} txtCor={colors.marca}
+            onPress={() => rodar({}, t('sync.run.scrape'))} loading={iniciando} disabled={raspando || iniciando || !!trava} />
+          {trava ? (
+            <View style={styles.readyOcupado}>
+              <Ionicons name="lock-closed-outline" size={15} color={colors.alerta} />
+              <Text style={styles.readyOcupadoTxt}>{trava}</Text>
+            </View>
+          ) : null}
         </Card>
       </Aparece>
 
@@ -118,7 +136,7 @@ export function SincronizarScreen() {
         <Aparece delay={120}>
           <Card style={{ gap: 8 }}>
             <Text style={styles.secao}>{t('sync.lastRuns')}</Text>
-            {runs.slice(0, 8).map((r) => (
+            {runs.slice(0, 5).map((r) => (
               <View key={r.id} style={styles.histItem}>
                 <Ionicons name="time-outline" size={15} color={colors.textoFraco} />
                 <Text style={styles.histTxt} onPress={() => nav.navigate('Run', { runId: r.id, nome: t('sync.run.execution') })}>
@@ -127,6 +145,7 @@ export function SincronizarScreen() {
                 <Pill texto={statusTxt(r.status)} cor={statusCor(colors)[r.status] ?? colors.textoFraco} />
               </View>
             ))}
+            <Text style={styles.link} onPress={() => nav.navigate('Historico')}>{t('sync.seeHistory')}</Text>
           </Card>
         </Aparece>
       )}
@@ -217,12 +236,12 @@ const makeStyles = (colors: Cores) => StyleSheet.create({
   tela: { flex: 1, backgroundColor: colors.bg },
   titulo: { color: colors.texto, fontSize: 17, fontWeight: '800' },
   desc: { color: colors.textoFraco, fontSize: 13, lineHeight: 19 },
-  hint: { color: colors.textoFraco, fontSize: 11, lineHeight: 16, marginTop: 2 },
   secao: { color: colors.textoFraco, fontSize: 12, fontWeight: '700', marginBottom: 2, textTransform: 'uppercase' },
   runItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6 },
   runTxt: { color: colors.laranja, fontSize: 14, fontWeight: '600' },
   histItem: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 4 },
   histTxt: { color: colors.texto, fontSize: 13, flex: 1 },
+  link: { color: colors.marca, fontSize: 13, fontWeight: '700' },
   // painel de prontidão
   readyTopo: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   readyTituloRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },

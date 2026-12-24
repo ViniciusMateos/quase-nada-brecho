@@ -9,7 +9,7 @@ import { useFocusEffect, useRoute, RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { api, AjustesFoto, FotoDrop, Peca } from '@/lib/api';
-import { baseUrl } from '@/lib/apiClient';
+import { baseUrl, mini } from '@/lib/apiClient';
 import { fotoParaCarrossel } from '@/lib/foto';
 import { type Cores } from '@/theme';
 import { useTheme } from '@/theme-context';
@@ -607,7 +607,7 @@ function ChipPeca({ peca, n, on, codigo, src, colors, styles, onPress }: {
   return (
     <Pressavel onPress={onPress} style={StyleSheet.flatten([styles.chip, on && { borderColor: colors.marca, backgroundColor: colors.card2 }])}>
       {peca.imagem_url ? (
-        <Image source={src(peca.imagem_url)} style={styles.chipThumb} contentFit="cover" transition={150} />
+        <Image source={src(mini(peca.imagem_url))} style={styles.chipThumb} contentFit="cover" transition={150} />
       ) : (
         <View style={[styles.chipThumb, styles.vazia]}>
           <Ionicons name="shirt-outline" size={15} color={colors.textoFraco} />

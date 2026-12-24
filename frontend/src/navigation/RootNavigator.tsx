@@ -9,14 +9,17 @@ import { interacaoBus } from '@/ui/interacaoBus';
 import { HubScreen } from '@/screens/HubScreen';
 import { PecasScreen } from '@/screens/PecasScreen';
 import { CarrosselPecasScreen } from '@/screens/CarrosselPecasScreen';
+import { FilaScreen } from '@/screens/FilaScreen';
 import { DropsScreen } from '@/screens/DropsScreen';
 import { DropDetailScreen } from '@/screens/DropDetailScreen';
 import { DropFotosScreen } from '@/screens/DropFotosScreen';
+import { PostarDropScreen } from '@/screens/PostarDropScreen';
 import { HistoricoDropScreen } from '@/screens/HistoricoDropScreen';
 import { DashboardScreen } from '@/screens/DashboardScreen';
 import { SincronizarScreen } from '@/screens/SincronizarScreen';
 import { RunScreen } from '@/screens/RunScreen';
 import { HistoricoScreen } from '@/screens/HistoricoScreen';
+import { MudancasScreen } from '@/screens/MudancasScreen';
 import { InstagramLoginScreen } from '@/screens/InstagramLoginScreen';
 import { ContaInstagramScreen } from '@/screens/ContaInstagramScreen';
 import { ApiExternaScreen } from '@/screens/ApiExternaScreen';
@@ -27,14 +30,17 @@ export type RootStackParamList = {
   Hub: undefined;
   Pecas: { categoria?: string } | undefined;
   CarrosselPecas: { fotos: string[] };
+  Fila: { pecaId?: number } | undefined;
   Drops: undefined;
   DropDetail: { dropId: number; nome: string };
   DropFotos: { dropId: number; nome: string };
+  PostarDrop: { dropId: number; nome: string };
   HistoricoDrop: { data: string | null; titulo: string };
   Dashboard: undefined;
   Sincronizar: undefined;
   Run: { runId: string; nome: string };
   Historico: undefined;
+  Mudancas: undefined;
   ContaInstagram: undefined;
   InstagramLogin: { label?: string; senha?: string } | undefined;
   Calendario: undefined;
@@ -84,17 +90,21 @@ export function RootNavigator() {
         <Stack.Screen name="Hub" component={HubScreen} options={{ headerShown: false }} />
         <Stack.Screen name="Pecas" component={PecasScreen} options={{ title: t('nav.pecas') }} />
         <Stack.Screen name="CarrosselPecas" component={CarrosselPecasScreen} options={{ headerShown: false, presentation: 'modal', gestureEnabled: false }} />
+        <Stack.Screen name="Fila" component={FilaScreen} options={{ title: t('nav.fila') }} />
         <Stack.Screen name="Drops" component={DropsScreen} options={{ title: t('nav.drops') }} />
         <Stack.Screen name="DropDetail" component={DropDetailScreen}
           options={({ route }) => ({ title: route.params.nome })} />
         <Stack.Screen name="DropFotos" component={DropFotosScreen}
           options={({ route }) => ({ title: t('fotos.title', { nome: route.params.nome }) })} />
+        <Stack.Screen name="PostarDrop" component={PostarDropScreen}
+          options={({ route }) => ({ title: t('post.title', { nome: route.params.nome }) })} />
         <Stack.Screen name="HistoricoDrop" component={HistoricoDropScreen}
           options={({ route }) => ({ title: route.params.titulo })} />
         <Stack.Screen name="Dashboard" component={DashboardScreen} options={{ title: t('nav.dashboard') }} />
         <Stack.Screen name="Sincronizar" component={SincronizarScreen} options={{ title: t('nav.sync') }} />
         <Stack.Screen name="Run" component={RunScreen} options={({ route }) => ({ title: route.params.nome })} />
         <Stack.Screen name="Historico" component={HistoricoScreen} options={{ title: t('nav.history') }} />
+        <Stack.Screen name="Mudancas" component={MudancasScreen} options={{ title: t('nav.changes') }} />
         <Stack.Screen name="Calendario" component={CalendarioScreen} options={{ title: t('nav.calendar') }} />
         <Stack.Screen name="ContaInstagram" component={ContaInstagramScreen} options={{ title: t('nav.account') }} />
         <Stack.Screen name="InstagramLogin" component={InstagramLoginScreen} options={{ title: t('nav.instagram') }} />

@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { api, DropResumo, Peca } from '@/lib/api';
-import { baseUrl } from '@/lib/apiClient';
+import { baseUrl, mini } from '@/lib/apiClient';
 import { type Cores } from '@/theme';
 import { useTheme } from '@/theme-context';
 import { Aparece, Botao, Pressavel } from '@/ui/components';
@@ -25,7 +25,7 @@ import type { RootStackParamList } from '@/navigation/RootNavigator';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
-type FStatus = 'qualquer' | 'disponivel' | 'vendida';
+type FStatus = 'qualquer' | 'disponivel' | 'vendida' | 'rascunho';
 type FDrop = 'qualquer' | 'sem' | 'em' | 'publicado' | 'agendado' | 'rascunho';
 type FConsig = 'qualquer' | 'sim' | 'nao';
 type FOrigem = 'qualquer' | 'manual' | 'scraper';
@@ -198,7 +198,7 @@ export function PecasScreen() {
   const { scrollProps, dog, spacerEl } = useDogRefresh(carregar, 162);
 
   // URL absoluta (Insta) passa direto; caminho relativo (/uploads) recebe o host
-  const img = (u: string | null) => (u ? { uri: /^https?:/.test(u) ? u : `${base}${u}` } : undefined);
+  const img = (u: string | null) => (u ? { uri: /^https?:/.test(u) ? u : `${base}${mini(u)}` } : undefined);
 
   // ordena pela categoria JÁ TRADUZIDA — assim a lista fica alfabética no idioma ativo
   // (em EN reordena por "pants/sneakers/t-shirt…", não pela ordem do português)
@@ -212,7 +212,8 @@ export function PecasScreen() {
     const b = busca.trim().toLowerCase();
     const arr = (pecas ?? []).filter((p) => {
       // status
-      if (filtros.status === 'disponivel' && p.vendida) return false;
+      if (filtros.status === 'disponivel' && (p.vendida || p.rascunho)) return false;   // rascunho ainda não está à venda
+      if (filtros.status === 'rascunho' && !p.rascunho) return false;
       if (filtros.status === 'vendida' && !p.vendida) return false;
       // estado do drop. "sem drop" = fora de QUALQUER drop (manual por drop_id, histórico pela
       // data do post). Raspado tem drop pelo postado_em, por isso checo pelo dropDaPeca.
@@ -252,6 +253,7 @@ export function PecasScreen() {
   const nAvancados = (filtros.drop !== 'qualquer' ? 1 : 0) + (filtros.consignado !== 'qualquer' ? 1 : 0) + (filtros.origem !== 'qualquer' ? 1 : 0);
 
   if (!pecas) return <TelaCarregando />;
+  const nRascunhos = pecas.filter((p) => p.rascunho).length;
 
   return (
     <View style={styles.tela}>
@@ -287,10 +289,11 @@ export function PecasScreen() {
         </View>
       )}
       <View style={styles.chips}>
-        {(['qualquer', 'disponivel', 'vendida'] as FStatus[]).map((s) => (
+        {/* rascunhos (garimpo que chegou pela API) só aparecem quando tem algum pra completar */}
+        {([...(nRascunhos || filtros.status === 'rascunho' ? ['rascunho'] : []), 'qualquer', 'disponivel', 'vendida'] as FStatus[]).map((s) => (
           <ChipBtn key={s} on={filtros.status === s} onPress={() => { setFiltros((f) => ({ ...f, status: s })); bump(); }}>
             <Text style={[styles.chipTxt, filtros.status === s && styles.chipTxtOn]}>
-              {s === 'qualquer' ? t('pecas.all', { n: pecas.length }) : s === 'disponivel' ? t('pecas.available') : t('pecas.sold')}
+              {s === 'qualquer' ? t('pecas.all', { n: pecas.length }) : s === 'rascunho' ? t('pecas.drafts', { n: nRascunhos }) : s === 'disponivel' ? t('pecas.available') : t('pecas.sold')}
             </Text>
           </ChipBtn>
         ))}
@@ -351,6 +354,17 @@ export function PecasScreen() {
                 <View style={styles.nomeRow}>
                   <Text style={styles.nome} numberOfLines={1}>{item.nome || item.item || `Peça ${item.id}`}</Text>
                   {item.so_manual && <Ionicons name="lock-closed" size={11} color={colors.textoFraco} />}
+                  {item.rascunho && (
+                    <View style={[styles.consigTag, { backgroundColor: colors.textoFraco }]}>
+                      <Text style={styles.consigTagTxt}>{t('pecas.draft')}</Text>
+                    </View>
+                  )}
+                  {!!item.fila && (
+                    <View style={[styles.consigTag, item.vendida && { backgroundColor: colors.textoFraco }]}>
+                      <Ionicons name="chatbubble" size={8} color="#FFFFFF" />
+                      <Text style={styles.consigTagTxt}>{t('pecas.fila', { n: item.fila })}</Text>
+                    </View>
+                  )}
                   {item.consignado && (
                     <View style={styles.consigTag}>
                       <Ionicons name="people" size={9} color="#FFFFFF" />
@@ -359,7 +373,7 @@ export function PecasScreen() {
                   )}
                 </View>
                 <Text style={styles.sub} numberOfLines={1}>
-                  {[traduzCategoria(item.item, lang), item.tamanho && t('pecas.size', { t: item.tamanho }), rotuloDrop(item.drop_id, item.postado_em)].filter(Boolean).join(' · ') || '—'}
+                  {[traduzCategoria(item.item, lang), item.tamanho && t('pecas.size', { t: item.tamanho }), rotuloDrop(item.drop_id, item.postado_em), item.rascunho && item.fonte].filter(Boolean).join(' · ') || '—'}
                 </Text>
               </View>
               <View style={styles.valores}>
@@ -461,7 +475,7 @@ export function PecasScreen() {
         <ScrollView style={{ maxHeight: 440 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
           <Seg label={t('pecas.fStatus')} valor={filtros.status} styles={styles}
             onSel={(v) => { setFiltros((f) => ({ ...f, status: v as FStatus })); bump(); }}
-            opcoes={[{ v: 'qualquer', txt: t('pecas.any') }, { v: 'disponivel', txt: t('pecas.available') }, { v: 'vendida', txt: t('pecas.sold') }]} />
+            opcoes={[{ v: 'qualquer', txt: t('pecas.any') }, { v: 'disponivel', txt: t('pecas.available') }, { v: 'vendida', txt: t('pecas.sold') }, ...(nRascunhos ? [{ v: 'rascunho', txt: t('pecas.drafts', { n: nRascunhos }) }] : [])]} />
           <Seg label={t('pecas.fDrop')} valor={filtros.drop} styles={styles}
             onSel={(v) => { setFiltros((f) => ({ ...f, drop: v as FDrop })); bump(); }}
             opcoes={[{ v: 'qualquer', txt: t('pecas.any') }, { v: 'sem', txt: t('pecas.dropNone') }, { v: 'em', txt: t('pecas.dropIn') }, { v: 'publicado', txt: t('pecas.dropPublished') }, { v: 'agendado', txt: t('pecas.dropScheduled') }, { v: 'rascunho', txt: t('pecas.dropDraft') }]} />

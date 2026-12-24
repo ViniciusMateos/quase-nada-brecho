@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Animated, Linking, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { api, Dashboard, DropResumo } from '@/lib/api';
+import { api, Dashboard, DropResumo, NumerosInsta } from '@/lib/api';
 import { useI18n } from '@/i18n';
 import { traduzCategoria } from '@/i18n/categorias';
 import { type Cores } from '@/theme';
@@ -40,6 +40,7 @@ export function DashboardScreen() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [dash, setDash] = useState<Dashboard | null>(null);
   const [dropsInfo, setDropsInfo] = useState<DropResumo[]>([]);
+  const [insta, setInsta] = useState<NumerosInsta | null>(null);
   const nav = useNavigation<Nav>();
   // período (janela de vendas): preset ou faixa personalizada. desde/ate null = tudo.
   const [periodo, setPeriodo] = useState<{ preset: string; desde: string | null; ate: string | null }>(
@@ -72,6 +73,7 @@ export function DashboardScreen() {
       api.getDashboard(periodo.desde, periodo.ate).then(setDash)
         .catch(() => setDash({ existe: false, kpis: null, por_drop: [], por_categoria: [] })),
       api.listDropsTodos().then((r) => setDropsInfo(r.drops)).catch(() => {}),
+      api.instaNumeros().then((r) => setInsta(r.numeros)).catch(() => {}),
     ]);
   }, [periodo.desde, periodo.ate]);
   useFocusEffect(useCallback(() => { carregar(); }, [carregar]));
@@ -186,6 +188,8 @@ export function DashboardScreen() {
         </Aparece>
       )}
       </Animated.View>
+
+      {insta && <CartaoInsta n={insta} />}
       </ScrollView>
 
       <CalendarioFaixa visible={faixaAberta} desde={periodo.desde} ate={periodo.ate}
@@ -260,6 +264,55 @@ function Metric({ label, valor, destaque, ajuda }: { label: string; valor: strin
   );
 }
 
+// O que o Instagram conta de cada tipo de peça: o que mais curtem, o que forma fila e em quanto tempo sai.
+function CartaoInsta({ n }: { n: NumerosInsta }) {
+  const { colors } = useTheme();
+  const { t, lang } = useI18n();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const milhar = (v: number) => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  const virg = (v: number | null) => (v == null ? '—' : String(v).replace('.', ','));
+  const dif = n.seguidores_dif;
+  return (
+    <Aparece delay={240}>
+      <Card style={{ gap: 6 }}>
+        <Secao>{t('num.title')}</Secao>
+        {n.seguidores != null && <Metric label={t('num.followers')} valor={milhar(n.seguidores)} />}
+        {dif != null && n.seguidores_desde ? (
+          <Text style={styles.tabSub}>{t('num.since', { d: `${dif > 0 ? '+' : ''}${dif}`, q: brData(n.seguidores_desde) })}</Text>
+        ) : null}
+        <Metric label={t('num.avgLikes')} valor={virg(n.curtidas_media)} />
+
+        <View style={[styles.tabLinha, { marginTop: 8 }]}>
+          <Text style={[styles.tabNome, styles.tabHead]}>{t('num.cat')}</Text>
+          <Text style={[styles.tabCol, styles.tabHead, { flex: 1.2 }]}>{t('num.likes')}</Text>
+          <Text style={[styles.tabCol, styles.tabHead, { flex: 0.7 }]}>{t('num.queue')}</Text>
+          <Text style={[styles.tabCol, styles.tabHead, { flex: 1.2 }]}>{t('num.sold')}</Text>
+          <Text style={[styles.tabCol, styles.tabHead, { flex: 0.8 }]}>{t('num.days')}</Text>
+        </View>
+        {n.categorias.slice(0, 12).map((c) => (
+          <View key={c.item} style={styles.tabLinha}>
+            <Text style={[styles.tabNome, styles.tabNomeTxt]} numberOfLines={1}>{traduzCategoria(c.item, lang)}</Text>
+            <Text style={[styles.tabCol, { flex: 1.2 }]}>{virg(c.curtidas)}</Text>
+            <Text style={[styles.tabCol, { flex: 0.7 }]}>{c.fila}</Text>
+            <Text style={[styles.tabCol, { flex: 1.2 }]}>{c.vendidas_pct}%</Text>
+            <Text style={[styles.tabCol, { flex: 0.8 }]}>{virg(c.dias)}</Text>
+          </View>
+        ))}
+        <Text style={styles.tabSub}>{t('num.legend')} {t('num.hint')}</Text>
+
+        {n.mais_curtidas.length > 0 && <Text style={[styles.secao, { marginTop: 10 }]}>{t('num.top')}</Text>}
+        {n.mais_curtidas.map((p) => (
+          <TouchableOpacity key={p.peca_id} style={styles.tabLinha} activeOpacity={0.6} onPress={() => Linking.openURL(p.permalink)}>
+            <Text style={[styles.tabNome, styles.tabNomeTxt, { flex: 1 }]} numberOfLines={1}>{p.nome}{p.num ? ` #p${p.num}` : ''}</Text>
+            <Text style={styles.tabSolto}>{t('num.likesN', { n: p.curtidas })}</Text>
+            <Ionicons name="chevron-forward" size={14} color={colors.textoFraco} style={{ marginLeft: 4 }} />
+          </TouchableOpacity>
+        ))}
+      </Card>
+    </Aparece>
+  );
+}
+
 function TabelaHead({ col1 }: { col1?: string }) {
   const { colors } = useTheme();
   const { t } = useI18n();
@@ -324,5 +377,6 @@ const makeStyles = (colors: Cores) => StyleSheet.create({
   tabNomeTxt: { color: colors.texto, fontSize: 13, fontWeight: '600' },
   tabSub: { color: colors.textoFraco, fontSize: 10, marginTop: 1 },
   tabCol: { color: colors.texto, fontSize: 13, flex: 1, textAlign: 'right' },
+  tabSolto: { color: colors.texto, fontSize: 13, marginLeft: 8 },
   tabLucro: { color: colors.ok, fontWeight: '600' },
 });

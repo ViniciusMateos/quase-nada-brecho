@@ -5,8 +5,8 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { api, DropResumo, EventoPeca, Peca, PecaCampos } from '@/lib/api';
-import { baseUrl } from '@/lib/apiClient';
+import { api, DropResumo, EventoPeca, Peca, PecaCampos, PostInsta } from '@/lib/api';
+import { baseUrl, msgErro } from '@/lib/apiClient';
 import { fotoParaUpload } from '@/lib/foto';
 import { useI18n } from '@/i18n';
 import { traduzCategoria } from '@/i18n/categorias';
@@ -16,6 +16,7 @@ import { useTheme } from '@/theme-context';
 import { Botao } from '@/ui/components';
 import { BottomSheet } from '@/ui/BottomSheet';
 import { CampoData } from '@/ui/CampoData';
+import { FilaLista } from '@/ui/FilaLista';
 import { IndicadorSalvo } from '@/ui/IndicadorSalvo';
 import { useAutoSalvar } from '@/lib/autoSalvar';
 
@@ -80,6 +81,8 @@ type Form = {
   template: string; codigo: number | null;
   drop_id: number | null; imagem_url: string | null; fotoLocal: string | null; origem: string; code: string | null;
   postado_em: string | null; vendidaEm: string; vendaEstimada: boolean;
+  // só leitura: rascunho que veio do garimpo pela API
+  rascunho: boolean; fonte: string | null; adquiridaEm: string | null; garimpoNota: string | null; notaMuse: string | null;
 };
 const FORM_VAZIO: Form = {
   id: null, nome: '', item: '', tamanho: '', largura: '', comprimento: '', medidas: [], observacao: '',
@@ -87,6 +90,7 @@ const FORM_VAZIO: Form = {
   consigValor: '', soManual: false, template: '', codigo: null,
   drop_id: null, imagem_url: null, fotoLocal: null, origem: 'manual', code: null, postado_em: null,
   vendidaEm: '', vendaEstimada: false,
+  rascunho: false, fonte: null, adquiridaEm: null, garimpoNota: null, notaMuse: null,
 };
 function paraForm(p: Peca): Form {
   return {
@@ -102,6 +106,7 @@ function paraForm(p: Peca): Form {
     drop_id: p.drop_id, imagem_url: p.imagem_url, fotoLocal: null,
     origem: p.origem ?? 'manual', code: p.code, postado_em: p.postado_em,
     vendidaEm: p.vendida_em ?? '', vendaEstimada: p.venda_estimada,
+    rascunho: !!p.rascunho, fonte: p.fonte ?? null, adquiridaEm: p.adquirida_em ?? null, garimpoNota: p.garimpo_nota ?? null, notaMuse: p.nota_muse ?? null,
   };
 }
 
@@ -187,6 +192,10 @@ export function EditorPeca({
   const [dividir, setDividir] = useState<{ nome: string; venda: string; data: string } | null>(null);
   const [dividindo, setDividindo] = useState(false);
   const [mostrarMedida, setMostrarMedida] = useState(false);
+  const [completando, setCompletando] = useState(false);
+  const [prints, setPrints] = useState<string[]>([]);             // prints do garimpo (o Muse anexa pela API)
+  const [printVisto, setPrintVisto] = useState<string | null>(null);   // print aberto na foto de cima
+  const [post, setPost] = useState<PostInsta | null>(null);              // números e comentários do post dela
   const scrollRef = useRef<ScrollView>(null);
 
   // rola o editor pra revelar o campo focado acima do teclado (mede a posição do input dentro
@@ -264,6 +273,21 @@ export function EditorPeca({
       if (peca?.id) api.pecaHistorico(peca.id).then((r) => setHistorico(r.eventos)).catch(() => setHistorico([]));
     }
   }, [visible, peca]);
+  useEffect(() => {
+    setPrints([]); setPrintVisto(null);
+    if (!visible || !peca?.id || !peca.garimpo_id) return;
+    let vivo = true;      // trocou de peça antes de responder: ignora
+    api.garimpoFotos(peca.id).then((r) => { if (vivo) setPrints(r.fotos); }).catch(() => {});
+    return () => { vivo = false; };
+  }, [visible, peca]);
+
+  useEffect(() => {
+    setPost(null);
+    if (!visible || !peca?.id || !peca.code) return;
+    let vivo = true;
+    api.pecaInstagram(peca.id).then((r) => { if (vivo) setPost(r.post); }).catch(() => {});
+    return () => { vivo = false; };
+  }, [visible, peca]);
 
   // Drop a que a peça pertence: manual (pelo drop_id) ou histórico do scraper (pela data do post).
   function dropDaPeca(drop_id: number | null, postado_em: string | null): DropResumo | undefined {
@@ -289,7 +313,7 @@ export function EditorPeca({
     const res = daCamera
       ? await ImagePicker.launchCameraAsync({ quality: 0.7 })
       : await ImagePicker.launchImageLibraryAsync({ quality: 0.7, mediaTypes: ['images'] });
-    if (!res.canceled && res.assets[0]) setForm({ ...form, fotoLocal: res.assets[0].uri });
+    if (!res.canceled && res.assets[0]) { setPrintVisto(null); setForm({ ...form, fotoLocal: res.assets[0].uri }); }
   }
 
   function pedirFoto() {
@@ -317,6 +341,22 @@ export function EditorPeca({
     }
   }
 
+  // rascunho do garimpo → peça de verdade: salva o que está na tela e o servidor confere nome e preço
+  async function completar() {
+    if (!form?.id) return;
+    setCompletando(true);
+    try {
+      if (!(await auto.salvarAgora())) throw new Error('save');
+      await api.completarPeca(form.id);
+      setForm((f) => (f ? { ...f, rascunho: false } : f));
+      onSaved();
+    } catch (e) {
+      Alert.alert(t('editor.oops'), msgErro(e, t('editor.saveFailed')));
+    } finally {
+      setCompletando(false);
+    }
+  }
+
   function excluir() {
     if (!form?.id) return;
     Alert.alert(t('editor.deleteItem'), t('editor.deleteMsg'), [
@@ -332,12 +372,26 @@ export function EditorPeca({
   }
 
   const imgUrl = form?.imagem_url;
-  const previa = form?.fotoLocal ?? (imgUrl ? (/^https?:/.test(imgUrl) ? imgUrl : `${base}${imgUrl}`) : null);
+  const previa = printVisto ? `${base}${printVisto}` : form?.fotoLocal ?? (imgUrl ? (/^https?:/.test(imgUrl) ? imgUrl : `${base}${imgUrl}`) : null);
+
+  // com um print só, que já é a capa, a tira não acrescenta nada
+  const mostrarPrints = prints.length > 1 || (prints.length === 1 && !!(form?.fotoLocal || !imgUrl?.startsWith(prints[0])));
+  const printAberto = printVisto ?? (form?.fotoLocal ? null : prints.find((u) => imgUrl?.startsWith(u)) ?? null);
 
   return (
     <BottomSheet visible={visible} onClose={fechar}
       footer={form?.id ? (
-        <Botao title={t('editor.deleteItem')} cor={colors.card2} txtCor={colors.erro} onPress={excluir} />
+        form.rascunho ? (
+          <View style={styles.dupla}>
+            <View style={{ flex: 2 }}>
+              <Botao title={t('editor.delete')} cor={colors.card2} txtCor={colors.erro} onPress={excluir} />
+            </View>
+            <View style={{ flex: 3 }}>
+              <Botao title={t('editor.complete')} onPress={completar} loading={completando}
+                disabled={!form.nome.trim() || num(form.venda) <= 0} />
+            </View>
+          </View>
+        ) : <Botao title={t('editor.deleteItem')} cor={colors.card2} txtCor={colors.erro} onPress={excluir} />
       ) : undefined}>
       <View style={styles.topo}>
         <View style={{ flex: 1, gap: 2 }}>
@@ -367,6 +421,72 @@ export function EditorPeca({
               <Ionicons name="pencil" size={14} color="#FFFFFF" />
             </View>
           </TouchableOpacity>
+
+          {/* veio do garimpo pela API. Enquanto é rascunho fica fora de drop, estoque e dashboard */}
+          {(form.rascunho || form.fonte) && (
+            <View style={[styles.templateBox, form.rascunho && { borderColor: colors.marca }]}>
+              <View style={styles.histTopo}>
+                <Text style={styles.boolLabel}>{form.rascunho ? t('editor.draftTitle') : t('editor.sourceTitle')}</Text>
+                {form.adquiridaEm ? <Text style={styles.histData}>{fmtDataEvento(form.adquiridaEm)}</Text> : null}
+              </View>
+              {form.fonte ? <Text style={styles.boolSub}>{t('editor.draftFrom', { f: form.fonte })}</Text> : null}
+              {form.garimpoNota ? <Text style={styles.boolSub}>{form.garimpoNota}</Text> : null}
+              {form.notaMuse ? (
+                <View style={styles.notaMuse}>
+                  <View style={styles.notaMuseTopo}>
+                    <Ionicons name="chatbox-ellipses-outline" size={14} color={colors.marca} />
+                    <Text style={styles.notaMuseTitulo}>{t('editor.museNote')}</Text>
+                  </View>
+                  <Text selectable style={styles.notaMuseTxt}>{form.notaMuse}</Text>
+                  <Text style={styles.boolSub}>{t('editor.museNoteHint')}</Text>
+                </View>
+              ) : null}
+              {mostrarPrints && (
+                <>
+                  <Text style={styles.boolSub}>{t('editor.prints')}</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+                    contentContainerStyle={{ gap: 8 }}>
+                    {prints.map((u, i) => (
+                      <TouchableOpacity key={u} activeOpacity={0.8} accessibilityLabel={t('editor.printN', { n: i + 1 })}
+                        onPress={() => setPrintVisto(printVisto === u ? null : u)}>
+                        <Image source={`${base}${u}`} style={[styles.print, u === printAberto && { borderColor: colors.marca }]}
+                          contentFit="cover" transition={150} />
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                </>
+              )}
+              {form.rascunho && (
+                <Text style={styles.boolSub}>
+                  {form.nome.trim() && num(form.venda) > 0 ? t('editor.draftReady') : t('editor.draftMissing')}
+                </Text>
+              )}
+            </View>
+          )}
+
+          {/* o que o Instagram diz do post dela: números e quem comentou (o servidor lê sozinho) */}
+          {post && (
+            <>
+              <Secao icon="logo-instagram" titulo={t('editor.secInsta')} styles={styles} colors={colors} />
+              <View style={styles.numeros}>
+                <Numero valor={String(post.curtidas)} rotulo={t('insta.likes')} styles={styles} />
+                <Numero valor={String(post.comentarios)} rotulo={t('insta.comments')} styles={styles} />
+                <Numero valor={String(post.lista.filter((c) => c.posicao != null).length)} rotulo={t('insta.queue')} styles={styles} />
+                {post.dias_ate_vender != null && (
+                  <Numero rotulo={t('insta.soldIn')} styles={styles}
+                    valor={post.dias_ate_vender === 0 ? t('insta.sameDay') : t(post.dias_ate_vender === 1 ? 'insta.days1' : 'insta.daysN', { n: post.dias_ate_vender })} />
+                )}
+              </View>
+              <FilaLista lista={post.lista} escondidos={post.escondidos} />
+              <TouchableOpacity style={[styles.verDrop, { marginTop: 0 }]} activeOpacity={0.8} onPress={() => Linking.openURL(post.permalink)}>
+                <Ionicons name="logo-instagram" size={16} color={colors.marca} />
+                <Text style={styles.verDropTxt}>
+                  {t(!form.vendida && post.lista.some((c) => c.posicao != null && !c.resposta && !c.sumiu) ? 'fila.reply' : 'fila.openPost')}
+                </Text>
+                <Ionicons name="chevron-forward" size={16} color={colors.marca} />
+              </TouchableOpacity>
+            </>
+          )}
 
           <Secao icon="pricetag-outline" titulo={t('editor.secItem')} styles={styles} colors={colors} />
           <Campo label={t('editor.name')} valor={form.nome} onChange={(v) => {
@@ -489,7 +609,7 @@ export function EditorPeca({
               })()}
             </>
           ) : (
-            <>
+            form.rascunho ? <Text style={styles.boolSub}>{t('editor.draftNoDrop')}</Text> : <>
               <Text style={styles.campoLabel}>{t('editor.drop')}</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
                 <TouchableOpacity onPress={() => setForm({ ...form, drop_id: null })}
@@ -557,7 +677,7 @@ export function EditorPeca({
           )}
           {/* vendeu só UMA parte de um conjunto: a parte vira peça vendida, o conjunto fica com o resto.
               Quadro DENTRO do editor (não outra sheet/modal por cima — dois modais crasham no iOS). */}
-          {form.id && !form.vendida && num(form.venda) > 0 ? (
+          {form.id && !form.vendida && !form.rascunho && num(form.venda) > 0 ? (
             dividir ? (
               <View style={styles.templateBox}>
                 <Text style={styles.boolSub}>{t('editor.splitHint')}</Text>
@@ -716,7 +836,7 @@ export function EditorPeca({
             </>
           ) : null}
 
-          {form.code && (
+          {form.code && !post && (
             <Botao title={t('editor.openInstagram')} cor={colors.card2} txtCor={colors.marca}
               onPress={() => Linking.openURL(`https://www.instagram.com/p/${form.code}/`)} />
           )}
@@ -733,7 +853,7 @@ function brl(n: number) {
 }
 
 // ícone + cor de cada tipo de evento do histórico da peça
-function evVisual(tipo: string | null): { icon: React.ComponentProps<typeof Ionicons>['name']; cor: 'ok' | 'marca' | 'alerta' | 'fraco' } {
+export function evVisual(tipo: string | null): { icon: React.ComponentProps<typeof Ionicons>['name']; cor: 'ok' | 'marca' | 'alerta' | 'fraco' } {
   switch (tipo) {
     case 'VENDIDA': return { icon: 'checkmark-done', cor: 'ok' };
     case 'DESMARCADA': return { icon: 'arrow-undo', cor: 'fraco' };
@@ -743,6 +863,11 @@ function evVisual(tipo: string | null): { icon: React.ComponentProps<typeof Ioni
     case 'RELACIONADA': return { icon: 'link', cor: 'marca' };
     case 'NOVA': return { icon: 'sparkles', cor: 'marca' };
     case 'CRIADA': return { icon: 'add-circle-outline', cor: 'fraco' };
+    case 'GARIMPO': return { icon: 'basket-outline', cor: 'marca' };
+    case 'NOTA': return { icon: 'chatbox-ellipses-outline', cor: 'marca' };
+    case 'COMPLETADA': return { icon: 'checkmark-circle-outline', cor: 'ok' };
+    case 'PUBLICADA': return { icon: 'paper-plane-outline', cor: 'ok' };
+    case 'LIBERADA': return { icon: 'refresh-outline', cor: 'fraco' };
     default: return { icon: 'ellipse-outline', cor: 'fraco' };
   }
 }
@@ -754,6 +879,9 @@ function fmtDataEvento(s: string): string {
 function origemLabel(origem: string, t: (k: string) => string): string {
   if (origem === 'manual') return t('editor.evManual');
   if (origem === 'histórico') return t('editor.evHist');
+  if (origem === 'garimpo') return t('editor.evApi');
+  if (origem === 'app') return t('editor.evApp');
+  if (origem === 'instagram') return t('editor.evInsta');
   return t('editor.evScraper');
 }
 
@@ -784,6 +912,15 @@ function Secao({ icon, titulo, styles, colors }: {
       <Ionicons name={icon} size={14} color={colors.marca} />
       <Text style={styles.secaoTxt}>{titulo}</Text>
       <View style={styles.secaoLinha} />
+    </View>
+  );
+}
+
+function Numero({ valor, rotulo, styles }: { valor: string; rotulo: string; styles: ReturnType<typeof makeStyles> }) {
+  return (
+    <View style={styles.numero}>
+      <Text style={styles.numeroValor} numberOfLines={1} adjustsFontSizeToFit>{valor}</Text>
+      <Text style={styles.boolSub} numberOfLines={1}>{rotulo}</Text>
     </View>
   );
 }
@@ -828,10 +965,18 @@ const makeStyles = (colors: Cores) => StyleSheet.create({
   titulo: { color: colors.texto, fontSize: 18, fontWeight: '800' },
   fotoBox: { alignSelf: 'center', width: 168, height: 210, borderRadius: 16, backgroundColor: colors.card2, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' },
   fotoPreview: { width: '100%', height: '100%' },
+  print: { width: 60, height: 75, borderRadius: 8, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.card },
   fotoVazia: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6 },
   fotoVaziaTxt: { color: colors.textoFraco, fontSize: 12 },
   fotoEditar: { position: 'absolute', bottom: 8, right: 8, backgroundColor: colors.marca, width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  notaMuse: { backgroundColor: colors.card, borderRadius: 8, padding: 10, gap: 4 },
+  notaMuseTopo: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  notaMuseTitulo: { color: colors.marca, fontSize: 12, fontWeight: '700' },
+  notaMuseTxt: { color: colors.texto, fontSize: 14, lineHeight: 20 },
   dupla: { flexDirection: 'row', gap: 12 },
+  numeros: { flexDirection: 'row', gap: 8 },
+  numero: { flex: 1, alignItems: 'center', backgroundColor: colors.card2, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 4 },
+  numeroValor: { color: colors.texto, fontSize: 16, fontWeight: '800' },
   campoLabel: { color: colors.textoFraco, fontSize: 12, fontWeight: '600', marginBottom: 6 },
   categoriaEn: { color: colors.marca, fontSize: 12, fontWeight: '700', marginTop: -6, marginLeft: 2 },
   estimadaHint: { color: colors.alerta, fontSize: 11, marginLeft: 2 },

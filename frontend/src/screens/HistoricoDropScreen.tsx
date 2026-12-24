@@ -5,7 +5,7 @@ import { useFocusEffect, useRoute, RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { api, Peca } from '@/lib/api';
-import { baseUrl } from '@/lib/apiClient';
+import { baseUrl, mini } from '@/lib/apiClient';
 import { type Cores } from '@/theme';
 import { useTheme } from '@/theme-context';
 import { useI18n } from '@/i18n';
@@ -56,7 +56,7 @@ export function HistoricoDropScreen() {
   const cmv = vend.reduce((s, p) => s + p.compra, 0);
   const gasto = pecas.reduce((s, p) => s + p.compra, 0);
   const disponiveis = pecas.length - vend.length;
-  const img = (u: string | null) => (u ? { uri: /^https?:/.test(u) ? u : `${base}${u}` } : undefined);
+  const img = (u: string | null) => (u ? { uri: /^https?:/.test(u) ? u : `${base}${mini(u)}` } : undefined);
 
   return (
     <View style={styles.tela}>

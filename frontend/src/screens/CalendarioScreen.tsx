@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { api, Peca } from '@/lib/api';
-import { baseUrl } from '@/lib/apiClient';
+import { baseUrl, mini } from '@/lib/apiClient';
 import { type Cores } from '@/theme';
 import { useTheme } from '@/theme-context';
 import { useI18n } from '@/i18n';
@@ -126,7 +126,7 @@ export function CalendarioScreen() {
   useFocusEffect(useCallback(() => { carregar(); }, [carregar]));
   const { scrollProps, dog, spacerEl } = useDogRefresh(carregar);
 
-  const img = (u: string | null) => (u ? { uri: /^https?:/.test(u) ? u : `${base}${u}` } : undefined);
+  const img = (u: string | null) => (u ? { uri: /^https?:/.test(u) ? u : `${base}${mini(u)}` } : undefined);
   const prefixo = `${ref.ano}-${mm(ref.mes)}`;
 
   // vendas do mês agrupadas por dia (YYYY-MM-DD) + faturamento, gasto e lucro do mês

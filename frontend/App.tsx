@@ -12,12 +12,17 @@ function Conteudo() {
   useEffect(() => {
     // registra o device pra push (start/fim). No-op no Expo Go / simulador.
     registrarPush();
-    // tocou na notificação → abre a tela da Run
+    // tocou na notificação → abre a tela dela (raspagem, fila ou o que o Instagram mudou)
     const sub = Notifications.addNotificationResponseReceivedListener((resp) => {
-      const d = (resp.notification.request.content.data ?? {}) as { runId?: string };
-      if (d.runId && navigationRef.isReady()) {
-        navigationRef.navigate('Run', { runId: d.runId, nome: 'Raspando o brechó' });
-      }
+      const d = (resp.notification.request.content.data ?? {}) as { runId?: string; tipo?: string; peca_id?: number };
+      // app aberto pela própria notificação: a navegação ainda está subindo, espera ela
+      const abrir = (resta: number) => {
+        if (!navigationRef.isReady()) { if (resta > 0) setTimeout(() => abrir(resta - 1), 200); return; }
+        if (d.runId) navigationRef.navigate('Run', { runId: d.runId, nome: 'Raspando o brechó' });
+        else if (d.tipo === 'fila') navigationRef.navigate('Fila', { pecaId: d.peca_id });
+        else if (d.tipo === 'mudancas') navigationRef.navigate('Mudancas');
+      };
+      abrir(25);
     });
     return () => sub.remove();
   }, []);

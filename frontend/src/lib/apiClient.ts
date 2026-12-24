@@ -15,6 +15,9 @@ export async function urlAbsoluta(caminho: string | null | undefined): Promise<s
   return `${base}${caminho.startsWith('/') ? '' : '/'}${caminho}`;
 }
 
+// Versão pequena da foto, pras listas (~10 KB): /uploads/x.jpg → /mini/x.jpg. Link de fora passa igual.
+export const mini = (u: string) => u.replace(/^\/uploads\//, '/mini/');
+
 // Cabeçalho de auth pra imagem que vem de rota protegida (ex.: prévia da edição de foto no expo-image).
 export async function authHeaders(): Promise<Record<string, string>> {
   const token = (await getToken()) || env.apiToken;
@@ -45,3 +48,9 @@ export const http = {
   upload: <T>(url: string, form: FormData) =>
     instance.post(url, form, { headers: { 'Content-Type': 'multipart/form-data' } }) as unknown as Promise<T>,
 };
+
+// Texto que o backend mandou explicando a recusa ({detail}); sem ele, o padrão passado.
+export function msgErro(e: unknown, padrao: string): string {
+  const d = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+  return typeof d === 'string' && d ? d : padrao;
+}

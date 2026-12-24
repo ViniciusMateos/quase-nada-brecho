@@ -232,7 +232,7 @@ def sincronizar_planilha():
     from datetime import datetime
     import openpyxl
     import pecas
-    ps = pecas.listar()["pecas"]
+    ps = [p for p in pecas.listar()["pecas"] if not p.get("rascunho")]   # rascunho de garimpo não foi postado
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "peças"
@@ -270,7 +270,7 @@ def boundary_emulador():
     com num menor já está 100% vendido (o device para ao cruzar). Também devolve a data mais
     antiga de peça disponível (boundary por drop). Em --full o device ignora isso."""
     import pecas
-    disp = [p for p in pecas.listar()["pecas"] if not p.get("vendida")]
+    disp = [p for p in pecas.listar()["pecas"] if not p.get("vendida") and not p.get("rascunho")]
     min_num = min((p["num"] for p in disp if p.get("num")), default=None)
     datas = [p.get("postado_em") for p in disp if p.get("postado_em")]
     return {"min_num": min_num, "boundary_drop": (min(datas) if datas else None)}
@@ -326,7 +326,7 @@ def alvos_emulador(n_recentes=40):
             "conhecidos": conhecidos, "profundidade_sem_link": profundidade}
 
 
-def reconciliar_emulador(posts, limpar_imagem=False):
+def reconciliar_emulador(posts, limpar_imagem=False, origem="scraper"):
     """Recebe os posts raspados PELO EMULADOR (conta auxiliar lendo o perfil no app) e
     reconcilia no app REUSANDO o mesmo parser e o mesmo upsert por code do Playwright. A foto
     é o print recortado (base64) — gravada como arquivo local e apontada pela peça (sem CDN).
@@ -386,7 +386,7 @@ def reconciliar_emulador(posts, limpar_imagem=False):
                 pass
 
     # limpar_imagem=False: NÃO apaga a foto local de peça que o device não recapturou
-    stats = pecas.upsert_scraper(itens, limpar_imagem=limpar_imagem) if itens else dict(_VAZIO)
+    stats = pecas.upsert_scraper(itens, limpar_imagem=limpar_imagem, origem=origem) if itens else dict(_VAZIO)
 
     salvas = 0
     if imagens:

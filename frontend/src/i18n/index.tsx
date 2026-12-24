@@ -11,10 +11,12 @@ import * as historico from './packs/historico';
 import * as common from './packs/common';
 import * as ajuda from './packs/ajuda';
 import * as apiExterna from './packs/api';
+import * as postagem from './packs/postagem';
+import * as insta from './packs/insta';
 
 // Idioma da INTERFACE. Conteúdo do usuário (nome de peça, etc.) NÃO é traduzido.
 // Dicionário = base (hub/settings/nav) + packs por domínio (cada tela tem o seu).
-const PACKS = [{ pt: PT, en: EN }, pecas, editor, drops, dashboard, sync, run, historico, common, ajuda, apiExterna];
+const PACKS = [{ pt: PT, en: EN }, pecas, editor, drops, dashboard, sync, run, historico, common, ajuda, apiExterna, postagem, insta];
 const DICTS: Record<string, Dict> = {
   pt: Object.assign({}, ...PACKS.map((p) => p.pt)),
   en: Object.assign({}, ...PACKS.map((p) => p.en)),
