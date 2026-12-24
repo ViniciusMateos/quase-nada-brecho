@@ -190,7 +190,7 @@ function Calendario({ selecionada, onSelect }: { selecionada: Date | null; onSel
 const makeStyles = (colors: Cores) => StyleSheet.create({
   label: { color: colors.textoFraco, fontSize: 12, fontWeight: '700', marginBottom: 8, textTransform: 'uppercase' },
   inputRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  input: { flex: 1, backgroundColor: colors.card2, color: colors.texto, borderRadius: 10, padding: 12, borderWidth: 1, borderColor: colors.border, fontSize: 16 },
+  input: { flex: 1, minWidth: 0, backgroundColor: colors.card2, color: colors.texto, borderRadius: 10, padding: 12, borderWidth: 1, borderColor: colors.border, fontSize: 16 },
   calBtn: { width: 46, height: 46, borderRadius: 10, backgroundColor: colors.marca, alignItems: 'center', justifyContent: 'center' },
   fundo: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', alignItems: 'center', justifyContent: 'center', padding: 24 },
   calCard: { width: '100%', maxWidth: 360, backgroundColor: colors.card, borderRadius: 18, padding: 16, borderWidth: 1, borderColor: colors.border },

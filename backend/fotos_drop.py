@@ -7,8 +7,8 @@ escolhe a peça e toca nas fotos na ordem do carrossel do Instagram → cada fot
 posição (ordem). O Muse lê pela API a "subpasta" de cada peça já na ordem e monta o post.
 
 Arquivos em data/uploads/df<drop>-<aleatório>.jpg (servidos em /uploads como o resto). A 1ª foto do
-carrossel vira a capa da peça quando a peça não tem foto própria (ou a capa já era do carrossel) —
-assim a miniatura aparece no app sem mexer em tela nenhuma.
+carrossel vira a capa da peça quando a peça não tem foto própria (ou a capa já era do carrossel, ou era
+o print do garimpo) — assim a miniatura aparece no app sem mexer em tela nenhuma.
 """
 import io
 import json
@@ -33,6 +33,8 @@ CREATE INDEX IF NOT EXISTS idx_drop_fotos_drop ON drop_fotos(drop_id);
 CREATE INDEX IF NOT EXISTS idx_drop_fotos_peca ON drop_fotos(peca_id);
 """
 PREFIXO = "df"          # arquivo de foto de drop: df<drop>-xxxx.jpg (a capa "do carrossel" começa assim)
+PREFIXO_GARIMPO = "gp"  # print do garimpo (garimpos.py): capa provisória, dá lugar à 1ª foto do carrossel
+MINI_LADO = 420         # lado maior da miniatura das listas
 AJUSTES = ("exposicao", "contraste", "saturacao", "temperatura")   # cada um de -100 a +100
 
 
@@ -69,6 +71,34 @@ def listar(drop_id):
         rs = rows(c.execute("SELECT * FROM drop_fotos WHERE drop_id = ? "
                             "ORDER BY peca_id IS NOT NULL, peca_id, ordem, id", (drop_id,)))
     return {"drop_id": drop_id, "fotos": [_foto_dict(r) for r in rs]}
+
+
+def miniatura(arquivo):
+    """Caminho da versão pequena (~10 KB) de uma foto de /uploads, pras listas do app. Feita na 1ª vez e
+    guardada; foto trocada com o mesmo nome refaz. None = a foto não existe ou não abre."""
+    from PIL import Image, ImageOps
+    cam = settings.UPLOADS_DIR / arquivo
+    if not cam.is_file():
+        return None
+    pasta = settings.DATA_DIR / "minis"
+    mini = pasta / f"{arquivo}.jpg"
+    try:
+        if mini.stat().st_mtime >= cam.stat().st_mtime:
+            return mini
+    except OSError:
+        pass
+    pasta.mkdir(exist_ok=True)
+    tmp = pasta / f"{uuid.uuid4().hex}.tmp"
+    try:
+        with Image.open(cam) as im:
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            im.thumbnail((MINI_LADO, MINI_LADO))
+            im.save(tmp, "JPEG", quality=78)
+        tmp.replace(mini)
+        return mini
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        return None
 
 
 def contagem(drop_id):
@@ -114,18 +144,19 @@ def _renumerar(c, drop_id, peca_id):
 
 
 def _sync_capa(c, peca_id):
-    """Capa da peça = 1ª foto do carrossel, se a peça não tem foto própria (ou a capa já era uma
-    foto de drop). Foto própria/print do Insta nunca é trocada."""
+    """Capa da peça = 1ª foto do carrossel (sem carrossel, o print do garimpo), se a peça não tem foto
+    própria. Foto própria/print do Insta nunca é trocada."""
     if peca_id is None:
         return
     p = c.execute("SELECT imagem FROM pecas WHERE id = ?", (peca_id,)).fetchone()
     if not p:
         return
     atual = p[0]
-    if atual and not str(atual).startswith(PREFIXO):
+    if atual and not str(atual).startswith((PREFIXO, PREFIXO_GARIMPO)):
         return
     primeira = c.execute("SELECT arquivo FROM drop_fotos WHERE peca_id = ? ORDER BY ordem, id LIMIT 1",
-                         (peca_id,)).fetchone()
+                         (peca_id,)).fetchone() or c.execute(
+        "SELECT arquivo FROM garimpo_fotos WHERE peca_id = ? ORDER BY ordem, id LIMIT 1", (peca_id,)).fetchone()
     nova = primeira[0] if primeira else None
     if nova != atual:
         c.execute("UPDATE pecas SET imagem = ? WHERE id = ?", (nova, peca_id))

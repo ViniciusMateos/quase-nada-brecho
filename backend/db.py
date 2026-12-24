@@ -73,6 +73,13 @@ _MIGRACOES = [
     ("pecas", "num", "INTEGER"),   # código sequencial da peça (#p<num> na legenda, chave de match)
     ("pecas", "vendida_em", "TEXT"),   # data da venda (YYYY-MM-DD) — pro calendário/faturamento por mês
     ("pecas", "venda_estimada", "INTEGER NOT NULL DEFAULT 0"),  # 1 = data chutada (backfill/scraper), pede confirmação
+    # garimpo (POST /v1/garimpos): a peça nasce RASCUNHO e só vira peça de verdade quando completada no app
+    ("pecas", "rascunho", "INTEGER NOT NULL DEFAULT 0"),
+    ("pecas", "garimpo_id", "INTEGER"),    # garimpos.id — de qual compra ela veio
+    ("pecas", "fonte", "TEXT"),            # bazar/origem da compra
+    ("pecas", "adquirida_em", "TEXT"),     # data da compra (AAAA-MM-DD)
+    ("pecas", "garimpo_nota", "TEXT"),     # nota da compra. NUNCA na `observacao`, que sai na legenda do post
+    ("pecas", "nota_muse", "TEXT"),        # nota que o Muse deixou no rascunho (PATCH /v1/pieces/{id}/note). Também NUNCA na legenda
 ]
 
 

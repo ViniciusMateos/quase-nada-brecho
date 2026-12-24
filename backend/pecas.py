@@ -137,6 +137,13 @@ def _peca_dict(r):
         "postado_em": r["postado_em"] if "postado_em" in r.keys() else None,
         "vendida_em": r["vendida_em"] if "vendida_em" in r.keys() else None,
         "venda_estimada": bool(r["venda_estimada"]) if "venda_estimada" in r.keys() else False,
+        # garimpo: rascunho = veio do POST /v1/garimpos e ainda não foi completada no app
+        "rascunho": bool(r["rascunho"]) if "rascunho" in r.keys() else False,
+        "garimpo_id": r["garimpo_id"] if "garimpo_id" in r.keys() else None,
+        "fonte": r["fonte"] if "fonte" in r.keys() else None,
+        "adquirida_em": r["adquirida_em"] if "adquirida_em" in r.keys() else None,
+        "garimpo_nota": r["garimpo_nota"] if "garimpo_nota" in r.keys() else None,
+        "nota_muse": r["nota_muse"] if "nota_muse" in r.keys() else None,
     }
 
 
@@ -213,12 +220,15 @@ def editar(peca_id, campos):
     if d.get("vendida") == 0:
         d["vendida_em"] = None
         d["venda_estimada"] = 0
-    # peça do scraper já tem o drop dela no Insta — não deixa jogar num drop manual
+    # peça do scraper já tem o drop dela no Insta — não deixa jogar num drop manual.
+    # RASCUNHO do garimpo também não entra em drop: só depois de completado.
     if "drop_id" in d:
         with conn() as c:
-            r = c.execute("SELECT origem FROM pecas WHERE id = ?", (peca_id,)).fetchone()
-        if r and r["origem"] == "scraper":
+            r = c.execute("SELECT origem, rascunho FROM pecas WHERE id = ?", (peca_id,)).fetchone()
+        if r and (r["origem"] == "scraper" or (r["rascunho"] and d["drop_id"] is not None)):
             d.pop("drop_id")
+    if d.get("vendida") == 1:
+        d["rascunho"] = 0          # vendeu antes de completar: deixa de ser rascunho (a venda conta)
     if not d:
         return obter(peca_id)
     sets = ", ".join(f"{k} = :{k}" for k in d)
@@ -228,6 +238,22 @@ def editar(peca_id, campos):
         c.execute(f"UPDATE pecas SET {sets} WHERE id = :id", d)
         if antes:
             _log_edicao_manual(c, peca_id, antes, d)
+    return obter(peca_id)
+
+
+def completar(peca_id):
+    """Rascunho do garimpo → peça de verdade (entra no estoque e pode ir pra drop). Exige o mínimo
+    pra ela existir no catálogo: nome e preço de venda. ValueError diz o que falta."""
+    with conn() as c:
+        p = c.execute("SELECT nome, venda, rascunho FROM pecas WHERE id = ?", (peca_id,)).fetchone()
+        if not p:
+            return None
+        if p["rascunho"]:
+            falta = ([] if (p["nome"] or "").strip() else ["nome"]) + ([] if _num(p["venda"]) > 0 else ["preço de venda"])
+            if falta:
+                raise ValueError("falta " + " e ".join(falta))
+            c.execute("UPDATE pecas SET rascunho = 0 WHERE id = ?", (peca_id,))
+            _reg_evento(c, peca_id, "COMPLETADA", [_rs(p["venda"])], origem="manual")
     return obter(peca_id)
 
 
@@ -401,13 +427,14 @@ def _sync_travada(c, alvo, code, vend_nova, postado_em, trecho_vendido=None):
     return ("ATUALIZADA", mud) if mud else None
 
 
-def upsert_scraper(items, preview=False, limpar_imagem=True):
+def upsert_scraper(items, preview=False, limpar_imagem=True, origem="scraper"):
     """Recebe peças raspadas (com `code`) e sincroniza no banco:
       - já existe com esse code → atualiza (preserva compra/venda manuais);
       - existe uma peça MANUAL planejada de mesmo nome (sem code) → reconcilia:
         promove ela a 'scraper' (ganha o drop real, sai do planejamento);
       - senão → insere nova.
-    Devolve stats {novas, atualizadas, reconciliadas, total}."""
+    Devolve stats {novas, atualizadas, reconciliadas, total}. `origem` vai no histórico da peça
+    (scraper = emulador, instagram = checagem automática)."""
     novas = atualizadas = reconciliadas = recem_vendidas = conferidas = a_conferir = 0
     eventos = []   # log peça-a-peça do que muda NO APP (é o que aparece no run, dry ou normal)
     publicar = {}   # drop_id (manual) -> data do post no Insta: as peças do drop apareceram lá
@@ -464,7 +491,7 @@ def upsert_scraper(items, preview=False, limpar_imagem=True):
                         else:
                             atualizadas += 1
                         eventos.append(_ev(label, alvo["num"], nome_disp, mud + ["peça travada: confere na mão"]))
-                        _reg_evento(c, alvo["id"], label, mud)
+                        _reg_evento(c, alvo["id"], label, mud, origem)
                     else:
                         conferidas += 1
                     continue
@@ -476,8 +503,9 @@ def upsert_scraper(items, preview=False, limpar_imagem=True):
                 cu = _campos_update(campos)   # pula postado_em/imagem_url VAZIOS (não apaga o existente)
                 sets = ", ".join(f"{k} = :{k}" for k in cu)
                 if code:
-                    # post COM link: fonte completa → promove a scraper e grava o code
-                    c.execute(f"UPDATE pecas SET {sets}, origem = 'scraper', code = :code WHERE id = :id",
+                    # post COM link: fonte completa → promove a scraper e grava o code (postada = já não
+                    # é rascunho de garimpo)
+                    c.execute(f"UPDATE pecas SET {sets}, origem = 'scraper', rascunho = 0, code = :code WHERE id = :id",
                               {**cu, "code": code, "id": alvo["id"]})
                 else:
                     # post SEM link (SHARE falhou) casado por #p: atualiza os campos (inclui vendida),
@@ -491,14 +519,14 @@ def upsert_scraper(items, preview=False, limpar_imagem=True):
                     recem_vendidas += 1
                     mud = ([_rs(alvo["venda"])] if _rs(alvo["venda"]) else []) + mud
                     eventos.append(_ev("VENDIDA", alvo["num"], nome_disp, mud))
-                    _reg_evento(c, alvo["id"], "VENDIDA", mud)
+                    _reg_evento(c, alvo["id"], "VENDIDA", mud, origem)
                 elif manual:
                     eventos.append(_ev("RELACIONADA", alvo["num"], nome_disp, mud))
-                    _reg_evento(c, alvo["id"], "RELACIONADA", mud)
+                    _reg_evento(c, alvo["id"], "RELACIONADA", mud, origem)
                 elif mud:
                     atualizadas += 1
                     eventos.append(_ev("ATUALIZADA", alvo["num"], nome_disp, mud))
-                    _reg_evento(c, alvo["id"], "ATUALIZADA", mud)
+                    _reg_evento(c, alvo["id"], "ATUALIZADA", mud, origem)
                 else:
                     conferidas += 1   # peça existente SEM mudança real → não loga (evita spam)
                 if alvo["drop_id"] is not None and campos.get("postado_em"):
@@ -516,7 +544,8 @@ def upsert_scraper(items, preview=False, limpar_imagem=True):
             match = None
             if nome:
                 match = c.execute(
-                    f"SELECT {sel} FROM pecas WHERE origem = 'manual' AND code IS NULL "
+                    # rascunho de garimpo fica FORA: o nome dele é chute ("relógio") e casaria errado
+                    f"SELECT {sel} FROM pecas WHERE origem = 'manual' AND code IS NULL AND rascunho = 0 "
                     "AND lower(trim(nome)) = ?", (nome,)).fetchone()
             if match and match["so_manual"]:
                 # travada de mesmo nome: não duplica nem mexe nos dados — só link do post e venda
@@ -529,7 +558,7 @@ def upsert_scraper(items, preview=False, limpar_imagem=True):
                     else:
                         atualizadas += 1
                     eventos.append(_ev(label, match["num"], nome_disp, mud + ["peça travada: confere na mão"]))
-                    _reg_evento(c, match["id"], label, mud)
+                    _reg_evento(c, match["id"], label, mud, origem)
                 else:
                     conferidas += 1
                 continue
@@ -558,7 +587,7 @@ def upsert_scraper(items, preview=False, limpar_imagem=True):
                     label = "VENDIDA"
                     mud = ([_rs(match["venda"])] if _rs(match["venda"]) else []) + mud
                 eventos.append(_ev(label, match["num"], nome_disp, mud))
-                _reg_evento(c, match["id"], label, mud)
+                _reg_evento(c, match["id"], label, mud, origem)
             else:
                 novo_num = _proximo_num(c)   # nova peça raspada ganha código sequencial
                 cur = c.execute(
@@ -577,7 +606,7 @@ def upsert_scraper(items, preview=False, limpar_imagem=True):
                     recem_vendidas += 1
                     mud = mud + ["já vendida"]
                 eventos.append(_ev("NOVA", novo_num, nome_disp, mud))
-                _reg_evento(c, cur.lastrowid, "NOVA", mud)
+                _reg_evento(c, cur.lastrowid, "NOVA", mud, origem)
 
         # drops manuais cujas peças apareceram no Insta → publicado + data do Insta (fonte da verdade)
         for did, data_post in publicar.items():
@@ -648,7 +677,7 @@ def _por_grupo(pecas, chave_label):
 
 
 def dashboard(desde=None, ate=None):
-    pecas = listar()["pecas"]
+    pecas = [p for p in listar()["pecas"] if not p["rascunho"]]   # rascunho de garimpo não é estoque
     if not pecas:
         return {"existe": False, "kpis": None, "por_drop": [], "por_categoria": []}
 

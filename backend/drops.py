@@ -102,7 +102,8 @@ def set_pecas(drop_id, peca_ids):
     with conn() as c:
         c.execute("UPDATE pecas SET drop_id = NULL WHERE drop_id = ? AND origem = 'manual'", (drop_id,))
         for pid in ids:
-            c.execute("UPDATE pecas SET drop_id = ? WHERE id = ? AND origem = 'manual'", (drop_id, pid))
+            c.execute("UPDATE pecas SET drop_id = ? WHERE id = ? AND origem = 'manual' AND rascunho = 0",
+                      (drop_id, pid))
     return obter(drop_id)
 
 

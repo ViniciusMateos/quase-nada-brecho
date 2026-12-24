@@ -1,25 +1,35 @@
 """
-API externa SÓ LEITURA (v1) — o Muse (agente na nuvem) lê os drops e as peças pra montar os posts
+API externa (v1) — o Muse (agente na nuvem) lê os drops e as peças pra montar os posts
 do Instagram e mostrar pra aprovação. Especificação: "API — Brechó Quase Nada" (08/12/2026).
+
+CHAVE ÚNICA (15/12): o cofre do Muse guarda um segredo só por conexão, então cada função tem a sua
+chave, mandada direto em `Authorization: Bearer <chave>`, sem OAuth:
+  - bqn_leitura_…  lê tudo, não escreve nada;
+  - bqn_garimpo_…  só escreve garimpo, não lê nada: POST /v1/garimpos registra a compra num bazar e cria
+    as peças como RASCUNHO, POST /v1/pieces/{id}/photos anexa o print de cada uma e PATCH
+    /v1/pieces/{id}/note deixa uma nota nela (garimpos.py).
+O par client_id + client_secret (OAuth) é o modelo antigo da leitura: quem já tem continua usando até
+revogar, mas não dá mais pra gerar.
 
 ACESSO COMPLETO DE LEITURA (Vinicius, 09/12): o Muse também analisa e gera relatórios, então vê
 TUDO o que o app tem — custo, lucro, consignado, observação, histórico de cada peça, saldo de cada
 drop, dashboard, vendas por dia e histórico das raspagens (escopos read:finance e read:history,
-que toda credencial nova ganha). Continua SEM nenhuma escrita. Ficam de fora só os segredos do
-servidor (tokens, sessão do Instagram, push tokens) — não são "informação do app".
+que toda credencial de leitura ganha). Ficam de fora só os segredos do servidor (tokens, sessão do Instagram, push tokens) — não são "informação do app".
 
 Segurança (tudo obrigatório na spec):
-  - OAuth 2.0 Client Credentials: POST /v1/oauth/token com client_id + client_secret (HTTP Basic
+  - OAuth 2.0 Client Credentials (modelo antigo): POST /v1/oauth/token com client_id + client_secret (HTTP Basic
     ou no corpo) → JWT HS256 de 30 min, escopo `read:drops read:pieces`. Nenhuma escrita.
-  - O client_secret só existe na hora da criação (o app mostra UMA vez); no banco fica o SHA-256.
+  - O segredo só existe na hora da criação (o app mostra UMA vez); no banco fica o SHA-256.
   - Revogação imediata, sem redeploy: o token carrega o id da credencial e TODA chamada confere se
     ela continua ativa — revogar no app derruba na hora os tokens já emitidos.
   - Só HTTPS: o nginx manda X-Forwarded-Proto e a porta 8020 é fechada no firewall; HTTP = 403.
+  - Chave única: 32 bytes aleatórios, não expira (o painel avisa pra trocar a cada 90 dias), no banco só
+    o SHA-256, revogação na hora. Garimpo: 30 req/min, cada uso em api_escritas com os 4 últimos da chave.
   - Sem credencial = 401, escopo insuficiente = 403; erros no formato {"error": {code, message}}.
   - Rate limit de 60/min por credencial (429 + Retry-After). 10 falhas de credencial em 5 min no
     mesmo IP = IP bloqueado 15 min + push de alerta no app.
   - CORS negado em /v1 (preflight recusado e cabeçalhos Access-Control-* removidos).
-  - Log de acesso (api_acessos): data, últimos 4 do client_id, método, rota, status, IP.
+  - Log de acesso (api_acessos): data, últimos 4 da chave (ou do client_id), método, rota, status, IP.
   - Fotos por URL assinada (HMAC) que expira em 1 h: /v1/photos/<arquivo>?exp=…&sig=….
   - Escopos: read:drops + read:pieces (catálogo) · read:finance (custo, lucro, consignado,
     dashboard, vendas) · read:history (histórico da peça, raspagens). Sem o escopo o campo/rota
@@ -27,6 +37,7 @@ Segurança (tudo obrigatório na spec):
 A chave que assina os tokens e as fotos vem de BRECHO_API_JWT_SECRET (ambiente) ou, sem ela, de
 data/.api_jwt_secret (gerada na 1ª vez, 0600, fora do git).
 """
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -46,6 +57,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 import drops
 import fotos_drop
+import garimpos
 import history
 import pecas
 import settings
@@ -54,7 +66,14 @@ from db import conn, row, rows
 TTL_TOKEN = 30 * 60                 # token de acesso: 30 min (spec: 15–60)
 TTL_FOTO = 60 * 60                  # URL assinada da foto: 1 h
 ESCOPOS = ("read:drops", "read:pieces", "read:finance", "read:history")
+ESCOPO_GARIMPO = "write:garimpos"
+TIPOS = {"leitura": ESCOPOS, "escrita": (ESCOPO_GARIMPO,)}   # cada credencial é de UM tipo só
+PREFIXOS = {"leitura": "bqn_leitura_", "escrita": "bqn_garimpo_"}   # o começo da chave diz o tipo
 LIMITE_MIN = 60                     # requisições por minuto por credencial
+LIMITE_ESCRITA_MIN = 30             # garimpos por minuto por chave
+LIMITE_FOTOS_MIN = 60               # fotos por minuto por chave (contadas à parte: um garimpo tem dezenas)
+LIMITE_NOTAS_MIN = 60               # notas por minuto por chave (idem)
+CORPO_MAX = 20 * 1024 * 1024        # POST /garimpos com fotos (o nginx corta em 25 MB)
 FALHAS_MAX, FALHAS_JANELA, BLOQUEIO = 10, 5 * 60, 15 * 60
 MAX_ATIVAS = 2                      # 2 ativas = dá pra trocar sem derrubar o Muse no meio
 ROTACAO_DIAS = 90                   # o painel avisa pra trocar depois disso
@@ -66,7 +85,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS api_clientes (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     client_id    TEXT    NOT NULL UNIQUE,
-    secret_hash  TEXT    NOT NULL,            -- SHA-256 do client_secret (nunca o segredo)
+    secret_hash  TEXT    NOT NULL,            -- SHA-256 da chave / client_secret (nunca o segredo)
     secret_ult4  TEXT    NOT NULL,
     nome         TEXT,
     escopos      TEXT    NOT NULL DEFAULT 'read:drops read:pieces read:finance read:history',
@@ -77,7 +96,7 @@ CREATE TABLE IF NOT EXISTS api_clientes (
 CREATE TABLE IF NOT EXISTS api_acessos (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     criado_em  TEXT    NOT NULL DEFAULT (datetime('now')),
-    cliente    TEXT,                          -- só os 4 últimos do client_id
+    cliente    TEXT,                          -- só os 4 últimos da chave (ou do client_id, no OAuth)
     metodo     TEXT,
     rota       TEXT,
     status     INTEGER,
@@ -90,9 +109,25 @@ CREATE INDEX IF NOT EXISTS idx_api_acessos_em ON api_acessos(criado_em);
 def init():
     with conn() as c:
         c.executescript(SCHEMA)
-        # acesso completo de leitura (09/12): credencial ativa criada antes ganha os escopos novos
-        c.execute("UPDATE api_clientes SET escopos = ? WHERE revogado_em IS NULL AND escopos != ?",
-                  (" ".join(ESCOPOS), " ".join(ESCOPOS)))
+        if "tipo" not in {r[1] for r in c.execute("PRAGMA table_info(api_clientes)")}:
+            c.execute("ALTER TABLE api_clientes ADD COLUMN tipo TEXT NOT NULL DEFAULT 'leitura'")
+        # chave_unica = 0 só no par client_id + client_secret antigo da leitura
+        if "chave_unica" not in {r[1] for r in c.execute("PRAGMA table_info(api_clientes)")}:
+            c.execute("ALTER TABLE api_clientes ADD COLUMN chave_unica INTEGER NOT NULL DEFAULT 0")
+            c.execute("UPDATE api_clientes SET chave_unica = 1 WHERE tipo = 'escrita'")
+        # linhagem: trocar a chave (1 clique) mantém o acesso aos rascunhos que a anterior criou
+        if "raiz_id" not in {r[1] for r in c.execute("PRAGMA table_info(api_clientes)")}:
+            c.execute("ALTER TABLE api_clientes ADD COLUMN raiz_id INTEGER")
+        # garimpos de antes dessa coluna: a auditoria diz qual chave criou
+        c.execute("UPDATE garimpos SET cliente_id = (SELECT COALESCE(a.raiz_id, a.id) FROM api_escritas e "
+                  "JOIN api_clientes a ON a.secret_ult4 = e.cliente AND a.tipo = 'escrita' "
+                  "AND a.criado_em <= e.criado_em AND (a.revogado_em IS NULL OR a.revogado_em >= e.criado_em) "
+                  "WHERE e.garimpo_id = garimpos.id AND e.resultado = 'criado') WHERE cliente_id IS NULL")
+        # cada credencial ativa tem exatamente os escopos do TIPO dela: a de leitura nunca ganha
+        # write:garimpos e a de escrita nunca ganha leitura
+        for tipo, escopos in TIPOS.items():
+            c.execute("UPDATE api_clientes SET escopos = ? WHERE revogado_em IS NULL AND tipo = ? AND escopos != ?",
+                      (" ".join(escopos), tipo, " ".join(escopos)))
 
 
 # ───────────────────────────── segredo de assinatura ─────────────────────────────
@@ -198,15 +233,15 @@ def _registrar_falha(ip):
         threading.Thread(target=_avisar, daemon=True).start()
 
 
-def _rate(chave):
+def _rate(chave, limite=LIMITE_MIN):
     agora = time.time()
     with _lock:
         dq = _uso[chave]
         while dq and dq[0] <= agora - 60:
             dq.popleft()
-        if len(dq) >= LIMITE_MIN:
+        if len(dq) >= limite:
             espera = int(60 - (agora - dq[0])) + 1
-            raise ApiErro(429, "rate_limited", f"Limite de {LIMITE_MIN} requisições por minuto.",
+            raise ApiErro(429, "rate_limited", f"Limite de {limite} requisições por minuto.",
                           {"Retry-After": str(max(1, espera))})
         dq.append(agora)
 
@@ -222,13 +257,14 @@ def _tocar_uso(cred_id):
 
 # ───────────────────────────── credenciais ─────────────────────────────
 def _validar_cliente(client_id, secret):
-    """Credencial ATIVA com esse client_id + secret, ou None. Sempre calcula o hash (tempo igual)."""
+    """Credencial de leitura ANTIGA (OAuth) ativa com esse client_id + secret, ou None. Sempre calcula o
+    hash (tempo igual). Chave única não passa por aqui: não tem OAuth."""
     h = _sha(secret or "")
     if not client_id or not secret:
         return None
     with conn() as c:
-        r = row(c.execute("SELECT * FROM api_clientes WHERE client_id = ? AND revogado_em IS NULL",
-                          (client_id,)))
+        r = row(c.execute("SELECT * FROM api_clientes WHERE client_id = ? AND revogado_em IS NULL "
+                          "AND tipo = 'leitura' AND chave_unica = 0", (client_id,)))
     if r and hmac.compare_digest(r["secret_hash"], h):
         return r
     return None
@@ -237,7 +273,16 @@ def _validar_cliente(client_id, secret):
 def _cliente_ativo(cred_id, client_id):
     with conn() as c:
         return row(c.execute("SELECT * FROM api_clientes WHERE id = ? AND client_id = ? "
-                             "AND revogado_em IS NULL", (cred_id, client_id)))
+                             "AND revogado_em IS NULL AND tipo = 'leitura'", (cred_id, client_id)))
+
+
+def _por_chave(chave):
+    """Credencial ATIVA dona dessa chave única, ou None. Busca pelo hash: a chave não fica no banco. O
+    client_secret antigo não serve de chave (chave_unica = 0)."""
+    tipo = next((t for t, p in PREFIXOS.items() if chave.startswith(p)), None)
+    with conn() as c:
+        return row(c.execute("SELECT * FROM api_clientes WHERE secret_hash = ? AND tipo = ? AND chave_unica = 1 "
+                             "AND revogado_em IS NULL", (_sha(chave), tipo)))
 
 
 def _cred_publica(r):
@@ -248,28 +293,37 @@ def _cred_publica(r):
         pass
     return {
         "id": r["id"], "client_id": r["client_id"], "nome": r["nome"],
-        "secret_final": r["secret_ult4"], "escopos": r["escopos"].split(),
+        "secret_final": r["secret_ult4"], "escopos": r["escopos"].split(), "tipo": r["tipo"],
+        "chave_unica": bool(r["chave_unica"]),
         "criado_em": r["criado_em"], "ultimo_uso": r["ultimo_uso"], "revogado_em": r["revogado_em"],
         "ativa": r["revogado_em"] is None, "dias": dias,
         "trocar": r["revogado_em"] is None and dias is not None and dias >= ROTACAO_DIAS,
     }
 
 
-def criar_credencial(nome=None, substituir=False):
-    """Nova credencial. `substituir` revoga as ativas na mesma hora (troca em 1 clique). Devolve o
-    client_secret em texto UMA vez — depois só existe o hash."""
+def criar_credencial(nome=None, substituir=False, tipo="leitura"):
+    """Nova chave única do `tipo` (leitura | escrita). `substituir` revoga as ativas DO MESMO TIPO na
+    mesma hora (troca em 1 clique). Devolve a chave em texto UMA vez (em `client_secret`) — depois só
+    existe o hash. O client_id é só um nome interno."""
+    if tipo not in TIPOS:
+        raise ValueError("tipo de credencial inválido")
     client_id = "bqn_client_" + secrets.token_hex(8)
-    secret = "bqn_secret_" + secrets.token_urlsafe(32)          # 32 bytes aleatórios
+    secret = PREFIXOS[tipo] + secrets.token_urlsafe(32)   # 32 bytes aleatórios
     with conn() as c:
+        raiz = None
         if substituir:
-            c.execute("UPDATE api_clientes SET revogado_em = datetime('now') WHERE revogado_em IS NULL")
-        ativas = c.execute("SELECT COUNT(*) FROM api_clientes WHERE revogado_em IS NULL").fetchone()[0]
+            raiz = c.execute("SELECT COALESCE(raiz_id, id) FROM api_clientes WHERE revogado_em IS NULL AND tipo = ? "
+                             "ORDER BY id DESC LIMIT 1", (tipo,)).fetchone()
+            c.execute("UPDATE api_clientes SET revogado_em = datetime('now') "
+                      "WHERE revogado_em IS NULL AND tipo = ?", (tipo,))
+        ativas = c.execute("SELECT COUNT(*) FROM api_clientes WHERE revogado_em IS NULL AND tipo = ?",
+                           (tipo,)).fetchone()[0]
         if ativas >= MAX_ATIVAS:
             raise ValueError(f"Já tem {MAX_ATIVAS} credenciais ativas — revogue uma antes de gerar outra.")
-        cur = c.execute("INSERT INTO api_clientes (client_id, secret_hash, secret_ult4, nome, escopos) "
-                        "VALUES (?, ?, ?, ?, ?)",
+        cur = c.execute("INSERT INTO api_clientes (client_id, secret_hash, secret_ult4, nome, escopos, tipo, raiz_id, chave_unica) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
                         (client_id, _sha(secret), secret[-4:], (nome or "Muse").strip()[:60] or "Muse",
-                         " ".join(ESCOPOS)))
+                         " ".join(TIPOS[tipo]), tipo, raiz[0] if raiz else None))
         r = row(c.execute("SELECT * FROM api_clientes WHERE id = ?", (cur.lastrowid,)))
     return {"credencial": _cred_publica(r), "client_secret": secret}
 
@@ -293,7 +347,9 @@ def painel():
         bloq = [{"ip": ip, "ate": int(ate)} for ip, ate in _bloqueados.items() if ate > agora]
     return {"base_url": base, "token_url": base + "/oauth/token", "escopos": list(ESCOPOS),
             "ttl_token_min": TTL_TOKEN // 60, "credenciais": [_cred_publica(r) for r in creds],
-            "acessos": acessos, "bloqueados": bloq}
+            "acessos": acessos, "bloqueados": bloq,
+            "garimpo_url": base + "/garimpos", "escopo_escrita": ESCOPO_GARIMPO,
+            "escritas": garimpos.escritas_recentes()}
 
 
 # ───────────────────────────── middleware (/v1) ─────────────────────────────
@@ -337,15 +393,29 @@ async def middleware(request: Request, call_next):
 
 
 # ───────────────────────────── autenticação das rotas ─────────────────────────────
-def exigir(*escopos):
+def exigir(*escopos, limite=LIMITE_MIN, balde=""):
+    """`balde` conta o limite por minuto à parte do resto da credencial."""
     def dep(request: Request):
         ip = _ip(request)
         _checar_bloqueio(ip)
         auth = request.headers.get("authorization", "")
         if not auth.lower().startswith("bearer "):
             raise ApiErro(401, "unauthorized", "Credencial ausente ou inválida.", _SEM_CREDENCIAL)
+        token = auth[7:].strip()
+        if token.startswith("bqn_"):                # chave única (não é JWT)
+            cred = _por_chave(token)
+            if not cred:
+                _registrar_falha(ip)
+                raise ApiErro(401, "unauthorized", "Credencial ausente ou inválida.", _SEM_CREDENCIAL)
+            request.state.cliente = cred["secret_ult4"]
+            if not escopos or not set(escopos) <= set(cred["escopos"].split()):
+                raise ApiErro(403, "forbidden", "Sem permissão para isso.")
+            _rate(cred["client_id"] + balde, limite)
+            _tocar_uso(cred["id"])
+            return {"sub": cred["client_id"], "cid": cred["id"], "scope": cred["escopos"],
+                    "raiz": cred["raiz_id"] or cred["id"]}
         try:
-            claims = jwt.decode(auth[7:].strip(), _chave(), algorithms=["HS256"], audience=AUD,
+            claims = jwt.decode(token, _chave(), algorithms=["HS256"], audience=AUD,
                                 issuer=ISS, options={"require": ["exp", "iat", "sub", "cid"]})
         except jwt.ExpiredSignatureError:
             raise ApiErro(401, "token_expired", "Token expirado — peça outro em /v1/oauth/token.",
@@ -359,7 +429,7 @@ def exigir(*escopos):
         request.state.cliente = str(claims["sub"])[-4:]
         if not set(escopos) <= set(str(claims.get("scope", "")).split()):
             raise ApiErro(403, "forbidden", "Sem permissão para isso.")
-        _rate(claims["sub"])
+        _rate(claims["sub"], limite)
         _tocar_uso(cred["id"])
         return claims
     return dep
@@ -545,7 +615,9 @@ def _todas_pecas():
     """Todas as peças (formato do app) + criado_em, que o _peca_dict não leva."""
     with conn() as c:
         rs = rows(c.execute("SELECT p.*, d.nome AS drop_nome, d.data AS drop_data "
-                            "FROM pecas p LEFT JOIN drops d ON d.id = p.drop_id ORDER BY p.num"))
+                            "FROM pecas p LEFT JOIN drops d ON d.id = p.drop_id "
+                            # rascunho de garimpo não é peça do catálogo ainda: a leitura não vê
+                            "WHERE p.rascunho = 0 ORDER BY p.num"))
     out = []
     for r in rs:
         p = pecas._peca_dict(r)
@@ -868,6 +940,91 @@ async def exportar(c=Depends(exigir("read:drops", "read:pieces"))):
                                 "started_at": _iso(r.get("started_at")), "summary": r.get("saldo") or {}}
                                for r in history.listar(limite=200)]
     return out
+
+
+async def _json(request: Request, maximo):
+    """Corpo JSON, cortado no limite sem carregar um corpo gigante na memória."""
+    corpo = bytearray()
+    async for pedaco in request.stream():
+        corpo += pedaco
+        if len(corpo) > maximo:
+            raise ApiErro(413, "payload_too_large", f"Corpo acima de {maximo // 1024} KB.")
+    try:
+        return json.loads(bytes(corpo))
+    except Exception:
+        raise ApiErro(400, "bad_request", "O corpo precisa ser um JSON válido.")
+
+
+async def _no_rascunho(piece_id, funcao, *args):
+    """Roda funcao(num, *args) do garimpos.py e traduz os erros: 404 igual pra peça que não existe e
+    pra que não é dessa chave, 409 pra que já saiu do rascunho."""
+    m = re.fullmatch(r"#?p?(\d{1,9})", unquote(piece_id).strip().lower())
+    try:
+        if not m:
+            raise garimpos.NaoAchada()
+        return await asyncio.to_thread(funcao, int(m.group(1)), *args)
+    except garimpos.NaoAchada:
+        raise ApiErro(404, "not_found", "Rascunho não encontrado entre os criados por essa chave.")
+    except garimpos.NaoPode as e:
+        raise ApiErro(409, "conflict", str(e))
+    except garimpos.Invalido as e:
+        raise ApiErro(400, "bad_request", str(e))
+
+
+@router.post("/garimpos")
+async def criar_garimpo(request: Request, cred=Depends(exigir(ESCOPO_GARIMPO, limite=LIMITE_ESCRITA_MIN))):
+    """Registra um garimpo de bazar: 1 garimpo + N peças em RASCUNHO, numa transação só.
+    201 = criado · 200 = essa Idempotency-Key já existia (devolve o mesmo garimpo, sem duplicar)."""
+    chave = (request.headers.get("idempotency-key") or "").strip()
+    if not re.fullmatch(r"[\x21-\x7e]{1,200}", chave):
+        raise ApiErro(400, "idempotency_key_required",
+                      "Mande o cabeçalho Idempotency-Key (1 a 200 caracteres, sem espaço).")
+    payload = await _json(request, CORPO_MAX)
+    try:
+        resp, criado = await asyncio.to_thread(garimpos.criar, payload, chave, request.state.cliente, _ip(request),
+                                              cred["raiz"])
+    except garimpos.Invalido as e:
+        raise ApiErro(400, "bad_request", str(e))
+    return JSONAscii(resp, status_code=201 if criado else 200, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/pieces/{piece_id}/photos")
+async def anexar_foto(piece_id: str, request: Request,
+                      cred=Depends(exigir(ESCOPO_GARIMPO, limite=LIMITE_FOTOS_MIN, balde=":fotos"))):
+    """Anexa 1 foto (multipart, campo `photo`) num rascunho criado por essa chave.
+    201 = anexada · 200 = essa mesma foto já estava na peça (mesmo id e posição)."""
+    recado = "Mande multipart/form-data com 1 foto por vez, no campo photo."
+    if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+        raise ApiErro(415, "unsupported_media_type", recado)
+    grande = ApiErro(413, "payload_too_large", f"A foto passou de {garimpos.MAX_FOTO // (1024 * 1024)} MB.")
+    tam = request.headers.get("content-length", "")
+    if tam.isdigit() and int(tam) > garimpos.MAX_FOTO + 64 * 1024:
+        raise grande
+    try:
+        form = await request.form(max_files=1, max_fields=5)
+    except Exception:
+        raise ApiErro(400, "bad_request", recado)
+    try:
+        arq = form.get("photo") or form.get("file")
+        raw = await arq.read(garimpos.MAX_FOTO + 1) if hasattr(arq, "read") else b""
+    finally:
+        await form.close()
+    if not raw:
+        raise ApiErro(400, "bad_request", recado)
+    if len(raw) > garimpos.MAX_FOTO:
+        raise grande
+    resp, criada = await _no_rascunho(piece_id, garimpos.anexar_foto, raw, cred["raiz"], request.state.cliente,
+                                      _ip(request))
+    return JSONAscii(resp, status_code=201 if criada else 200, headers={"Cache-Control": "no-store"})
+
+
+@router.patch("/pieces/{piece_id}/note")
+async def anotar(piece_id: str, request: Request,
+                 cred=Depends(exigir(ESCOPO_GARIMPO, limite=LIMITE_NOTAS_MIN, balde=":notas"))):
+    """Deixa ou troca a nota ({"note": "..."}; vazia apaga) num rascunho criado por essa chave."""
+    payload = await _json(request, 64 * 1024)
+    resp = await _no_rascunho(piece_id, garimpos.anotar, payload, cred["raiz"])
+    return JSONAscii(resp, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/photos/{arquivo}")
