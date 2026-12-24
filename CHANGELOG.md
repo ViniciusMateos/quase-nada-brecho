@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.13.0] — 2026-12-24
+
+### Adicionado
+- feat: **garimpo pelo Muse vira rascunho** — `POST /v1/garimpos` registra a compra num bazar e cria as peças como rascunho (custo, origem e data preenchidos); o print de cada peça (`POST /v1/pieces/{id}/photos`) vira capa provisória e nunca vai pro Instagram; a nota do Muse (`PATCH /v1/pieces/{id}/note`) fica na peça, fora da legenda. Rascunho só entra em drop e no dashboard depois de completado no app.
+- feat: **API do Muse com chave única** — uma chave Bearer por função: leitura (lê tudo, não escreve) e garimpo (só escreve garimpo). Aparece uma vez na geração, no banco só o hash. O OAuth antigo vale até ser revogado.
+- feat: **postar o drop no Instagram pela API oficial** — escolhe data e hora no drop e o servidor posta um carrossel por peça, com a legenda e as fotos do app na hora do post. Sobe as fotos 30 min antes, nunca duplica, para no limite diário e avisa o que ficou pendente. Aceita o token do login unificado da Meta; o token fica só no servidor (`configurar_instagram.py`).
+- feat: **Instagram automático** — o servidor lê a conta da loja a cada 10 min (2 min depois de um drop) no lugar do emulador: vendidas, preço, nome, medidas e foto original das peças. Cada mudança chega por push e fica no novo **Histórico** do Hub, com o status da checagem.
+- feat: **tela Fila** — quem pede a peça nos comentários ("fila", "quero", "ainda tem?", "minha"…) entra na fila dela, em ordem, com push; outro comentário vira push com o texto. Etiqueta da fila na lista de peças e no editor.
+- feat: **mensagem automática** — 1 direct por pessoa por peça com o link do post (texto próprio pra peça vendida) e resposta "@pessoa mandei dm" no comentário; desliga sozinha se o Instagram recusar demais.
+- feat: **números do Instagram no dashboard** — seguidores, curtidas por categoria, tempo até vender e posts mais curtidos.
+
+### Modificado
+- update: **raspagem pelo emulador virou reserva** — saiu do Hub e foi pra Ajustes → Manutenção; o botão trava e mostra o motivo quando o emulador está fora ou sem conta auxiliar.
+- update: listas usam miniatura da foto (~13 KB) em vez da foto cheia.
+
+### Documentação
+- docs: README com postagem, garimpo e Instagram automático.
+
 ## [1.12.0] — 2026-12-11
 
 ### Adicionado
