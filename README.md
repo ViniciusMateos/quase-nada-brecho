@@ -15,17 +15,23 @@ quase-nada-brecho/
 │   ├── db.py         schema + conexão SQLite
 │   ├── pecas.py      CRUD das peças + KPIs do dashboard
 │   ├── drops.py      CRUD dos drops + histórico unificado por data
-│   ├── fotos_drop.py pasta de fotos do drop + carrossel de cada peça + editor (Pillow)
-│   ├── api_externa.py  API só leitura pro Muse (/v1, OAuth2 client credentials)
-│   ├── scraper.py    ponte com a raspagem no emulador (via backend dos Bots) + reconciliação
+│   ├── fotos_drop.py pasta de fotos do drop + carrossel de cada peça + editor (Pillow) + miniaturas
+│   ├── api_externa.py  API do Muse (/v1): chave de leitura e chave de garimpo (Bearer)
+│   ├── garimpos.py   garimpo do Muse vira peça RASCUNHO (print e nota, nunca vai pro Instagram)
+│   ├── instagram_api.py  cliente da API oficial do Instagram (publicar, ler, direct, responder)
+│   ├── instagram_leitura.py  checagem automática a cada 10 min: vendidas, fila, direct, avisos
+│   ├── postagem.py   posta o drop no Instagram na hora agendada (thread do backend)
+│   ├── configurar_instagram.py  grava o token da Meta no servidor (data/, 0600, fora do git)
+│   ├── scraper.py    reconciliação dos posts + raspagem de reserva no emulador (via Bots)
 │   ├── run_manager.py  runs com log ao vivo — espelha no app a run do emulador
 │   ├── notify.py     push (Expo) quando a raspagem termina
 │   └── settings.py   config (token, paths, worker)
 ├── frontend/         Expo / React Native (mesmo esqueleto dos outros apps QN)
 │   └── src/
-│       ├── screens/  Hub, Peças, Drops, DropDetail, Fotos do drop, Histórico, Dashboard,
-│       │             Calendário, Sincronizar, Run (logs ao vivo), Conta do Instagram,
-│       │             InstagramLogin, Settings, API do Muse
+│       ├── screens/  Hub, Peças, Fila, Drops, DropDetail, Fotos do drop, Postar drop,
+│       │             Histórico (o que o Instagram mudou), Dashboard, Calendário, Raspagem
+│       │             de reserva, Run (logs ao vivo), Conta do Instagram, InstagramLogin,
+│       │             Settings, API do Muse
 │       ├── lib/      api + cliente axios + push + autoSalvar (hook do salvamento automático)
 │       ├── i18n/     traduções PT/EN (packs por domínio) + transição scramble
 │       ├── ui/       componentes (loader do cachorro, botões, cards, progresso, indicador
@@ -60,7 +66,8 @@ quase-nada-brecho/
   disser "vendido", **avisa pra conferir** (`CONFERIR` no log e no histórico da peça) — feito
   pra conjunto de 2 peças, que pode vender só uma.
 - **Histórico da peça** — no editor, a linha do tempo do que aconteceu com a peça: criada, nova
-  do Insta, preço mudou, vendida, dividida, conferir venda — pela raspagem ou por você.
+  do Insta, preço mudou, vendida, dividida, conferir venda, garimpada, nota do Muse, postada
+  pelo app — pela checagem automática, pela raspagem, pela API ou por você.
 - **Dividir conjunto** — vendeu só uma parte? A parte vendida vira uma peça nova já vendida
   (mesmo drop, data e foto) e o conjunto fica com o preço/custo que sobrou, à venda e com o
   link do post. Dashboard, calendário e drops contam certo sem ajuste nenhum.
@@ -80,12 +87,36 @@ quase-nada-brecho/
   abre mover/editar/ver/tirar. **Editor leve** (exposição, contraste, saturação, temperatura)
   com prévia do servidor, sem estragar o original. Seleção em lote (todas/nenhuma, excluir
   várias). O Muse lê o carrossel de cada peça pela API.
-- **API do Muse** — API **só leitura** em `/brecho/v1` (OAuth 2.0 client credentials, token de
-  30 min) pro agente que monta os posts: drops, peças (com carrossel e legenda no padrão do
-  brechó), histórico, dashboard, vendas, raspagens e um `/export` com tudo. Credencial em
-  **Configurações → Integrações → API do Muse** (gerar, trocar em 1 toque, revogar — derruba os
-  tokens na hora), com acessos recentes e IPs bloqueados. Rate limit, bloqueio por tentativas,
-  CORS negado e só HTTPS.
+- **API do Muse** — API em `/brecho/v1` pro agente que monta os posts e os relatórios, com uma
+  **chave única por função**, mandada em `Authorization: Bearer`:
+  - **leitura** (`bqn_leitura_…`): lê tudo, não escreve nada — drops, peças (com carrossel e
+    legenda no padrão do brechó), custo, histórico, dashboard, vendas, raspagens e um `/export`;
+  - **garimpo** (`bqn_garimpo_…`): só registra garimpo, não lê nada (ver abaixo).
+  A chave aparece **uma vez** na geração (no banco fica só o hash), em **Configurações →
+  Integrações → API do Muse** (gerar, trocar, revogar na hora), com acessos recentes e IPs
+  bloqueados. Rate limit, bloqueio por tentativas, CORS negado e só HTTPS. O par OAuth antigo
+  (client credentials) segue valendo até ser revogado, mas não dá mais pra gerar.
+- **Garimpo pelo Muse** — `POST /v1/garimpos` registra a compra num bazar e cria as peças como
+  **rascunho** (custo, origem e data já preenchidos). O print de cada peça
+  (`POST /v1/pieces/{id}/photos`) vira a capa provisória e **nunca vai pro Instagram**; a nota
+  do Muse (`PATCH /v1/pieces/{id}/note`) fica na peça, **fora da legenda**. Rascunho não entra em
+  drop nem no dashboard até você completar (nome e preço) no app.
+- **Postar o drop no Instagram** — pela **API oficial**, direto do drop: escolhe data e hora e o
+  servidor posta um carrossel por peça (a legenda e as fotos são as do app no momento do post).
+  Sobe as fotos 30 min antes, nunca duplica, para no limite diário e avisa o que ficou pendente.
+  Só posta na conta da loja.
+- **Instagram automático** — o servidor lê a conta da loja pela API oficial **a cada 10 min**
+  (2 min logo depois de um drop):
+  - legenda nova ou editada atualiza a peça (vendida, preço, nome, medidas) e baixa a **foto
+    original**; o que muda chega por **push** e fica no **Histórico** do Hub, com o status da
+    checagem e o "Conferir agora". O que você muda no app não é desfeito;
+  - **Fila**: quem pede a peça nos comentários ("fila", "quero", "ainda tem?", "minha"…) entra
+    na fila dela, em ordem, com push; outro comentário vira push com o texto. Botão leva pro
+    post. A etiqueta da fila aparece na lista de peças e no editor;
+  - **mensagem automática** (liga na tela Fila): 1 direct por pessoa por peça, com o **link do
+    post**, e texto próprio pra peça já vendida; depois responde **"@pessoa mandei dm"** no
+    comentário (dá pra desligar e trocar o texto). Para sozinha se o Instagram recusar demais;
+  - números do Instagram no dashboard (seguidores, curtidas por categoria, mais curtidos).
 - **Código #p** — cada peça tem um número sequencial (`#p123`) que entra nas hashtags do
   template e é lido de volta da legenda no Insta. É a chave mais confiável pra casar o que o
   scraper vê com o que está no app (casa por `#p` → `code` → nome).
@@ -102,9 +133,10 @@ quase-nada-brecho/
   arrastando pro lado** (segue o dedo + transição slide/fade). Cada peça vendida guarda a
   **data da venda** (editável; quando é estimada — backfill/scraper — pede confirmação); tocar
   numa venda abre a peça pra editar.
-- **Histórico** — cada raspagem vira um registro com o que mudou (atualizadas, relacionadas,
-  vendidas) e um log por peça (NOVA/RELACIONADA/ATUALIZADA/VENDIDA), filtrável por período.
-- **Raspar Instagram (scraper)** — a raspagem roda num **emulador Android** com uma **conta
+- **Raspagem de reserva** (Ajustes → Manutenção) — só pra quando a checagem automática parar.
+  O botão trava e mostra o motivo se o emulador estiver fora ou sem conta auxiliar. Cada
+  raspagem vira um registro com o que mudou, filtrável por período. A raspagem roda num
+  **emulador Android** com uma **conta
   auxiliar** lendo o perfil do brechó no app do Instagram (a **conta da loja nunca é usada**):
   o app pede, o backend enfileira um job no backend dos Bots, o agente do PC escolhe uma conta
   apta (com fallback se uma falhar) e o device devolve os posts pra cá. São duas partes:
@@ -133,10 +165,10 @@ quase-nada-brecho/
   com botão pra baixar e reabrir já atualizado. No rodapé, o **contador OTA** confirma qual
   bundle está rodando de fato (e o estado: verificando / atualizado / desatualizado).
 
-### Fluxo do scraper
+### Fluxo da raspagem de reserva
 
-1. **Atualizar** (tela *Raspar Instagram*) — dispara a raspagem no emulador; antes, o painel de
-   prontidão mostra se o emulador está online e se tem conta auxiliar apta.
+1. **Atualizar** (Ajustes → Manutenção → *Raspagem de reserva*) — dispara a raspagem no emulador;
+   antes, o painel de prontidão mostra se o emulador está online e se tem conta auxiliar apta.
 2. Acompanhe a run ao vivo: Preparação → Peças novas → Conferindo as peças à venda → O que
    mudou → Resumo.
 3. **Recaptura de fotos** — `POST /scraper/emulador/fotos/raspar` (sem botão no app; ~2h pra
@@ -197,7 +229,11 @@ No app (Expo Go) → **Configurações** → URL = a `https://xxxx.loca.lt`, tok
   `eas update --branch preview` — sem build nem loja. Só o **nativo** (splash, ícone, Live
   Activity, lib nova) ainda exige build. `runtimeVersion` fica **fixo** (`1.0.0`) pra os
   updates continuarem compatíveis com os builds instalados; só sobe quando o nativo quebrar.
-- **Scraper** roda no **emulador (MuMu) do PC**, pela stack dos Bots — o servidor do brechó só
+- **Instagram (API oficial)** — o token da Meta entra **no servidor** com
+  `python configurar_instagram.py` (pede sem mostrar na tela, grava em `data/` com 0600, fora do
+  git; `status` mostra conta, validade e cota). Nunca vai pro app nem pro log. A checagem e a
+  postagem rodam como threads do próprio backend.
+- **Raspagem de reserva** roda no **emulador (MuMu) do PC**, pela stack dos Bots — o servidor do brechó só
   enfileira o job, recebe os posts e as fotos (`/scraper/emulador/*`) e espelha a run no app.
   As fotos ficam em `backend/data/uploads/scraper-<code>.jpg`, servidas em `/uploads` com
   `?v=<data do arquivo>` pra o app não mostrar a versão velha do cache. O worker Playwright
