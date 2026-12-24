@@ -49,3 +49,8 @@ BOTS_SCRAPER_CONTA = os.environ.get("BOTS_SCRAPER_CONTA", "")
 # Navegação no device: "celula" (tap→lê→back, previsível), "swipe" ou "auto". Célula é o
 # recomendado pela sessão dos Bots (igual ao fluxo do story, abrindo post a post).
 BOTS_SCRAPER_NAV = os.environ.get("BOTS_SCRAPER_NAV", "celula")
+
+# ── Publicação no Instagram pela API oficial (postagem.py) ───────
+# O token NÃO fica aqui nem no .env: `python configurar_instagram.py` grava em data/ (0600, fora do git).
+IG_USUARIO = os.environ.get("BRECHO_IG_USUARIO", "brechoquasenadaa").lstrip("@").lower()   # só posta NESTA conta
+IG_API_VERSAO = os.environ.get("BRECHO_IG_VERSAO", "v27.0")

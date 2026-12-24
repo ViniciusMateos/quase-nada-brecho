@@ -6,8 +6,9 @@ import { Image } from 'expo-image';
 import { useFocusEffect, useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { api, DropDetalhe, Peca } from '@/lib/api';
-import { baseUrl } from '@/lib/apiClient';
+import { api, DropCampos, DropDetalhe, Peca, PecaPostagem } from '@/lib/api';
+import { baseUrl, mini } from '@/lib/apiClient';
+import { resumoPostagem, textoResumo } from '@/lib/postagem';
 import { type Cores, statusDrop } from '@/theme';
 import { useTheme } from '@/theme-context';
 import { useI18n } from '@/i18n';
@@ -59,19 +60,28 @@ export function DropDetailScreen() {
   const [editarPeca, setEditarPeca] = useState<Peca | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; peca: Peca } | null>(null);
   const [fotosCont, setFotosCont] = useState<{ total: number; pasta: number } | null>(null);
+  const [postagem, setPostagem] = useState<PecaPostagem[] | null>(null);
 
   useEffect(() => { baseUrl().then(setBase); }, []);
 
   // data/status salvam SOZINHOS (sem botão): mexeu → salva 0,6 s depois; sair da tela salva o que faltou
   type CamposDrop = { nome: string; data: string; status: string };
   const camposDrop = useMemo<CamposDrop | null>(() => (drop ? { nome, data, status } : null), [drop, nome, data, status]);
+  const noServidor = useRef<CamposDrop | null>(null);
   const auto = useAutoSalvar<CamposDrop>({
     ativo: !!drop,
     valor: camposDrop,
     atraso: 600,
     chave: (c) => JSON.stringify({ nome: c.nome.trim() || 'Drop', data: c.data.trim() || null, status: c.status }),
+    // manda só o que ele mexeu: data e status também mudam no servidor (agendar e publicar o drop)
     salvar: async (c) => {
-      await api.editDrop(params.dropId, { nome: c.nome.trim() || 'Drop', data: c.data.trim() || null, status: c.status });
+      const s = noServidor.current;
+      const campos: DropCampos = {};
+      if (c.nome !== s?.nome) campos.nome = c.nome.trim() || 'Drop';
+      if (c.data !== s?.data) campos.data = c.data.trim() || null;
+      if (c.status !== s?.status) campos.status = c.status;
+      if (Object.keys(campos).length) await api.editDrop(params.dropId, campos);
+      noServidor.current = c;
     },
   });
   const autoRef = useRef(auto);
@@ -89,6 +99,7 @@ export function DropDetailScreen() {
           carregouCampos.current = true;
           const c = { nome: d.nome, data: d.data ?? '', status: d.status };
           setNome(c.nome); setData(c.data); setStatus(c.status);
+          noServidor.current = c;
           autoRef.current.marcarSalvo(c);
         }
       }).catch(() => setDrop(null)),
@@ -96,11 +107,19 @@ export function DropDetailScreen() {
       api.listFotosDrop(params.dropId).then((r) => setFotosCont({
         total: r.fotos.length, pasta: r.fotos.filter((f) => f.peca_id == null).length,
       })).catch(() => {}),
+      api.postagemDrop(params.dropId).then((r) => setPostagem(r.pecas)).catch(() => {}),
     ]);
   }, [params.dropId]);
   useFocusEffect(useCallback(() => { carregar(); }, [carregar]));
 
-  const img = (u: string | null) => (u ? { uri: /^https?:/.test(u) ? u : `${base}${u}` } : undefined);
+  // agendar muda a data e o status do drop no servidor: salva o pendente antes de ir e relê na volta
+  async function abrirPostagem() {
+    await auto.salvarAgora();
+    carregouCampos.current = false;
+    (nav as any).navigate('PostarDrop', { dropId: params.dropId, nome: params.nome });
+  }
+
+  const img = (u: string | null) => (u ? { uri: /^https?:/.test(u) ? u : `${base}${mini(u)}` } : undefined);
 
   function excluir() {
     Alert.alert(t('drops.deleteDrop'), t('drops.deleteMsg'), [
@@ -143,8 +162,10 @@ export function DropDetailScreen() {
   // só peças MANUAIS SEM DROP nenhum: peça já em outro drop (qualquer status, mesmo agendado)
   // NÃO aparece — senão "rouba" de outro drop. Vendida ENTRA: sem drop é sem drop, e um drop
   // pode conter peça já vendida (ex.: registrar retroativo uma que vendeu antes de organizar).
-  const foraDoDrop = todas.filter((p) => p.drop_id == null && p.origem === 'manual');
+  const foraDoDrop = todas.filter((p) => p.drop_id == null && p.origem === 'manual' && !p.rascunho);
   const totalVenda = drop.pecas.reduce((s, p) => s + p.venda, 0);
+  const post = resumoPostagem(postagem ?? []);
+  const postSub = textoResumo(postagem ?? [], t, true) || t('post.cardNew');
 
   return (
     <View style={styles.tela}>
@@ -193,6 +214,20 @@ export function DropDetailScreen() {
               </View>
               <Ionicons name="chevron-forward" size={18} color={colors.textoFraco} />
             </TouchableOpacity>
+
+            {/* agendar todas as peças no Instagram (a tela que abre é a conferência) */}
+            {post.interessa && (
+              <TouchableOpacity style={[styles.fotosCard, styles.postCard]} activeOpacity={0.85} onPress={abrirPostagem}>
+                <View style={[styles.fotosIcone, styles.postIcone]}>
+                  <Ionicons name="paper-plane" size={19} color="#FFFFFF" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.fotosTitulo, styles.postTxt]}>{t('post.card')}</Text>
+                  <Text style={[styles.fotosSub, styles.postTxt]}>{postSub}</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color="#FFFFFF" />
+              </TouchableOpacity>
+            )}
 
             <View style={styles.resumo}>
               <Text style={styles.resumoTxt}>
@@ -314,6 +349,9 @@ const makeStyles = (colors: Cores) => StyleSheet.create({
   autoRow: { flexDirection: 'row', justifyContent: 'flex-end', marginBottom: -4 },
   fotosCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.card, borderRadius: 14, padding: 12, borderWidth: 1, borderColor: colors.marca, marginBottom: 12 },
   fotosIcone: { width: 38, height: 38, borderRadius: 10, backgroundColor: colors.card2, alignItems: 'center', justifyContent: 'center' },
+  postCard: { backgroundColor: colors.marca },
+  postIcone: { backgroundColor: 'rgba(255,255,255,0.22)' },
+  postTxt: { color: '#FFFFFF' },
   fotosTitulo: { color: colors.texto, fontSize: 15, fontWeight: '800' },
   fotosSub: { color: colors.textoFraco, fontSize: 12, marginTop: 2 },
   label: { color: colors.textoFraco, fontSize: 12, fontWeight: '700', marginBottom: 6, marginTop: 10, textTransform: 'uppercase' },
