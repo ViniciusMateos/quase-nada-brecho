@@ -47,7 +47,7 @@ export function ChecagemInsta({ s, onAtualizar }: { s: SituacaoInsta | null; onA
       </Pulsar>
       <View style={{ flex: 1 }}>
         <Text style={styles.titulo}>{titulo}</Text>
-        <Text style={styles.sub}>{ruim && s.erro ? s.erro : t('insta.every', { n: s.intervalo_min })}</Text>
+        <Text style={styles.sub}>{ruim && s.erro ? s.erro : s.rapido_s ? t('insta.everyFast', { s: s.rapido_s, n: s.intervalo_min }) : t('insta.every', { n: s.intervalo_min })}</Text>
       </View>
       {s.conectado && !conferindo && (
         <TouchableOpacity onPress={conferir} activeOpacity={0.8} hitSlop={8} style={styles.botao}>

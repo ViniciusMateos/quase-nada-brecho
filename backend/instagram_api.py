@@ -230,6 +230,7 @@ def _pedir(metodo, caminho, params=None, data=None, timeout=40, token=None, vers
                           **({"json": corpo} if corpo else {}))
     except httpx.HTTPError as e:
         raise SemResposta(type(e).__name__) from None      # `from None`: o erro original carrega a URL
+    _anotar_uso(r.headers)
     try:
         resp = r.json()
     except Exception:
@@ -247,6 +248,28 @@ def _pedir(metodo, caminho, params=None, data=None, timeout=40, token=None, vers
 
 def _eu():
     return _ler().get("ig_id") or "me"
+
+
+_uso = {"pct": 0.0, "em": 0.0}
+
+
+def _anotar_uso(cab):
+    """Quanto da cota de chamadas a Meta diz que já foi: o maior dos 3 números (chamadas, CPU, tempo), em %."""
+    try:
+        bruto = cab.get("x-business-use-case-usage") or cab.get("x-app-usage")
+        if not bruto:
+            return
+        d = json.loads(bruto)
+        itens = [x for v in d.values() for x in v] if any(isinstance(v, list) for v in d.values()) else [d]
+        _uso.update(pct=max(float(x.get(k) or 0) for x in itens for k in ("call_count", "total_cputime", "total_time")),
+                    em=time.time())
+    except Exception:
+        pass
+
+
+def uso():
+    """% da cota usado (0 se a última notícia tem mais de 1 h)."""
+    return _uso["pct"] if time.time() - _uso["em"] < 3600 else 0.0
 
 
 def _id(r):
@@ -321,6 +344,13 @@ def _paginas(caminho, campos, por_vez, max_paginas=40):
 def todos_os_posts():
     return _paginas(f"/{_eu()}/media", "id,caption,permalink,shortcode,timestamp,media_type,media_url,thumbnail_url,"
                                        "like_count,comments_count", 100)
+
+
+def contagens():
+    """Contador de comentários de TODOS os posts (466 em ~2 s, 5 chamadas), pra volta rápida da fila. Sem
+    legenda de propósito: quem lê legenda é a volta inteira (ver instagram_leitura._sincronizar). Pedir só
+    os posts das peças disponíveis (`?ids=`) a Meta não aceita mais (v26+)."""
+    return _paginas(f"/{_eu()}/media", "id,permalink,shortcode,timestamp,comments_count,like_count", 100)
 
 
 def perfil():

@@ -193,6 +193,7 @@ export type MensagemAuto = {
 };
 export type SituacaoInsta = {
   conectado: boolean; rodando: boolean; ultima: number | null; erro: string | null; intervalo_min: number; agora: number;
+  rapido_s?: number;                                      // a fila e o direct andam nesse ritmo, em segundos (servidor de 28/12 em diante)
 };
 export type MudancaInsta = {                              // o que o Instagram mudou numa peça
   id: number; criado_em: string; tipo: string | null; texto: string | null;

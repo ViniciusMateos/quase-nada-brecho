@@ -2,6 +2,12 @@
 Leitura do Instagram da loja pela API oficial, sozinha, a cada 10 min (17/12). Tomou o lugar do emulador
 na checagem de vendidas; o emulador ficou de reserva (tela Atualizar).
 
+Entre uma volta e outra, a VOLTA RÁPIDA (28/12) olha de 20 em 20 s o contador de comentários de todos os
+posts e, nos das peças DISPONÍVEIS onde ele mudou, faz os passos 3 e 4 abaixo. Com 10 min o direct chegava
+6 min depois do "fila", quando a pessoa já tinha puxado conversa. Ela não lê legenda: vendida e preço
+continuam na volta inteira, e post de peça vendida também (a mensagem de "já vendeu" não tem pressa).
+Webhook de comentário seria na hora, mas a Meta exige app Live + acesso avançado (revisão) + Página ligada.
+
 Cada volta:
   1. lista os posts; os que MUDARAM de legenda passam pelo mesmo reconciliar da raspagem, e o que isso mudou
      no app (vendida, preço, ligada ao post…) sai num push e fica na tela Histórico
@@ -21,6 +27,8 @@ Regras:
     a lista não reconhece vira aviso com o texto, sem direct: ninguém passa batido por usar outra palavra.
   - Direct automático: no máximo 1 por pessoa por peça, só pra comentário feito DEPOIS de ligar e que a loja
     ainda não respondeu. Peça vendida tem texto próprio. Nasce desligado.
+  - Sai mesmo se a pessoa já estiver conversando com a loja no direct, e 1 por peça: fica de registro de qual
+    peça ela pediu. Ele decidiu isso em 28/12 (uma versão que pulava quem estava conversando durou 1 dia).
   - A Meta só aceita UMA mensagem por comentário até a pessoa responder, então não dá pra mandar o post e o texto
     separados: o link do post vai no fim do texto.
   - "mandei dm" no post só sai depois que o Instagram confirmou o direct, 1x por comentário. Se a resposta falhar,
@@ -46,6 +54,8 @@ JANELA_DROP = 3 * 3600
 RELER = 7 * 86400                  # post novo: relê os comentários mesmo com o contador parado
 NA_TELA = 45 * 86400               # peça vendida mais velha que isso sai da tela Fila
 DM_PRAZO = 6.5 * 86400             # a Meta aceita até 7 dias depois do comentário
+RAPIDO = 20                        # volta rápida: só comentários das peças disponíveis (ver o topo)
+USO_MAX = 50                       # % da cota da Meta: acima disso a rápida para e sobra pra publicar drop
 MAX_DM_VOLTA = 20
 MAX_DM_FALHAS = 3                  # seguidas: desliga e avisa em vez de insistir
 RESP_PRAZO = 86400                 # direct mais velho que isso não ganha mais o "mandei dm"
@@ -71,6 +81,7 @@ CREATE TABLE IF NOT EXISTS insta_comentarios (
     id            TEXT PRIMARY KEY,
     code          TEXT NOT NULL,
     usuario       TEXT,
+    usuario_id    TEXT,                          -- id da pessoa pro app (o mesmo das conversas do direct)
     texto         TEXT,
     criado_em     REAL,
     fila          INTEGER NOT NULL DEFAULT 0,    -- quer a peça (ver quer_a_peca)
@@ -96,7 +107,7 @@ def init():
     with conn() as c:
         c.executescript(SCHEMA)
         tem = {r[1] for r in c.execute("PRAGMA table_info(insta_comentarios)")}
-        for col in ("resp", "resp_erro"):
+        for col in ("resp", "resp_erro", "usuario_id"):
             if col not in tem:
                 c.execute(f"ALTER TABLE insta_comentarios ADD COLUMN {col} TEXT")
         # a regra de quem "quer a peça" muda com o tempo: reaplica no que já está guardado
@@ -293,11 +304,12 @@ def _ler_comentarios(posts, primeira):
                 da_loja = [r.get("text") or "" for r in resp if _da_loja(r)]
                 existe = c.execute("SELECT 1 FROM insta_comentarios WHERE id = ?", (x["id"],)).fetchone()
                 fila = quer_a_peca(x.get("text"))
-                c.execute("INSERT INTO insta_comentarios (id, code, usuario, texto, criado_em, fila, resposta) "
-                          "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET texto = excluded.texto, "
-                          "fila = excluded.fila, resposta = COALESCE(excluded.resposta, resposta), sumiu = 0",
-                          (x["id"], m["_code"], _usuario(x), x.get("text"), _epoch(x.get("timestamp")), int(fila),
-                           da_loja[-1] if da_loja else None))
+                c.execute("INSERT INTO insta_comentarios (id, code, usuario, usuario_id, texto, criado_em, fila, resposta) "
+                          "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET texto = excluded.texto, "
+                          "fila = excluded.fila, resposta = COALESCE(excluded.resposta, resposta), sumiu = 0, "
+                          "usuario_id = COALESCE(excluded.usuario_id, usuario_id)",
+                          (x["id"], m["_code"], _usuario(x), (x.get("from") or {}).get("id"), x.get("text"),
+                           _epoch(x.get("timestamp")), int(fila), da_loja[-1] if da_loja else None))
                 if not existe and not calado and not da_loja and (fila or _limpo(x.get("text"))):   # só emoji não avisa
                     novos.append({"id": x["id"], "code": m["_code"], "usuario": _usuario(x),
                                   "texto": (x.get("text") or "").strip(), "fila": fila})
@@ -705,7 +717,8 @@ def numeros():
 
 def situacao():
     return {"conectado": ig.conectado(), "rodando": _rodando.locked(), "ultima": float(_cfg("ultima") or 0) or None,
-            "erro": _cfg("erro"), "intervalo_min": INTERVALO // 60, "agora": time.time()}
+            "erro": _cfg("erro"), "intervalo_min": INTERVALO // 60, "rapido_s": RAPIDO, "ultima_rapida": _rapida_ultima[0] or None,
+            "agora": time.time()}
 
 
 # ───────────────────────────── relógio ─────────────────────────────
@@ -758,6 +771,64 @@ def volta():
     return True
 
 
+def _volta_rapida():
+    """Só a fila: lê os comentários dos posts de peça DISPONÍVEL cujo contador mudou (todas, até a mais velha)
+    e manda o direct. Post que a volta inteira ainda não conhece = drop que acabou de sair: chama ela, que liga
+    o post à peça."""
+    posts = ig.contagens()
+    with conn() as c:
+        estado = {r["code"]: dict(r) for r in c.execute("SELECT code, comentarios, lidos_total FROM insta_posts")}
+        disponiveis = {r[0] for r in c.execute("SELECT code FROM pecas WHERE code IS NOT NULL AND vendida = 0")}
+    if len(posts) < len(estado) / 2:                    # lista pela metade: não tira conclusão dela
+        return
+    mudou = []
+    for m in posts:
+        m["_code"] = _code(m)
+        e = estado.get(m["_code"])
+        if m["_code"] and not e:
+            _acordar.set()
+            return
+        n = int(m.get("comments_count") or 0)
+        if m["_code"] in disponiveis and e["lidos_total"] is not None and n != e["lidos_total"]:
+            mudou.append(m)
+    if mudou:
+        with conn() as c:                               # só o contador: a legenda (legenda_hash) é da volta inteira
+            for m in mudou:
+                c.execute("UPDATE insta_posts SET comentarios = ?, curtidas = ? WHERE code = ?",
+                          (int(m.get("comments_count") or 0), int(m.get("like_count") or 0), m["_code"]))
+        _avisar(*_ler_comentarios(mudou, False))
+    _mandar_dms()
+    _responder()
+
+
+_rapida_pausa = [0.0]
+_rapida_ultima = [0.0]                                  # só em memória: some no restart, a volta inteira não
+
+
+def volta_rapida():
+    """False = não rodou (volta inteira em andamento, Instagram desligado ou cota alta)."""
+    if time.time() < _rapida_pausa[0] or not _rodando.acquire(blocking=False):
+        return False
+    try:
+        if not ig.conectado():
+            return False
+        if ig.uso() >= USO_MAX:
+            _log(f"volta rápida esperando: {ig.uso():.0f}% da cota da Meta usado")
+            _rapida_pausa[0] = time.time() + 15 * 60
+            return False
+        _volta_rapida()
+        _rapida_ultima[0] = time.time()
+    except ig.ErroIG as e:                              # quem avisa erro no app é a volta inteira
+        _log(f"volta rápida não deu: {e}")
+        if e.tipo in ("limite", "token", "restrita"):
+            _rapida_pausa[0] = time.time() + 15 * 60
+    except ig.SemResposta:
+        pass
+    finally:
+        _rodando.release()
+    return True
+
+
 def conferir_agora():
     if not ig.conectado():
         raise Recusado("O Instagram não está conectado no servidor.")
@@ -776,15 +847,20 @@ def _espera():
 
 def _loop():
     time.sleep(20)                                      # deixa o servidor subir primeiro
+    proxima = 0.0                                       # hora da próxima volta inteira
     while True:
         _acordar.clear()
-        espera = INTERVALO
         try:
-            volta()
-            espera = _espera()
+            if time.time() >= proxima:
+                proxima = time.time() + INTERVALO       # se der erro no meio, tenta de novo no tempo normal
+                volta()
+                proxima = time.time() + _espera()
+            else:
+                volta_rapida()
         except Exception:
             _log(traceback.format_exc())
-        _acordar.wait(espera)
+        if _acordar.wait(max(1.0, min(RAPIDO, proxima - time.time()))):
+            proxima = 0.0                               # "conferir agora" ou post novo: volta inteira já
 
 
 def ligar():

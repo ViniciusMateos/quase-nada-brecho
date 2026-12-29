@@ -63,7 +63,7 @@ async def _api_externa_mw(request, call_next):
 @app.on_event("startup")
 def _ligar_postagem():
     postagem.ligar()        # relógio que publica os drops agendados na hora (só no servidor de verdade)
-    instagram_leitura.ligar()      # a cada 10 min: vendidas, fila dos comentários, números e fotos
+    instagram_leitura.ligar()      # 10 em 10 min: vendidas, números e fotos; a fila e o direct de 20 em 20 s
     baixa_venda.ligar()            # marcou vendida no app → legenda, story e destaque pelo robô do emulador
 
 
