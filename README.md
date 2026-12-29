@@ -19,7 +19,8 @@ quase-nada-brecho/
 │   ├── api_externa.py  API do Muse (/v1): chave de leitura e chave de garimpo (Bearer)
 │   ├── garimpos.py   garimpo do Muse vira peça RASCUNHO (print e nota, nunca vai pro Instagram)
 │   ├── instagram_api.py  cliente da API oficial do Instagram (publicar, ler, direct, responder)
-│   ├── instagram_leitura.py  checagem automática a cada 10 min: vendidas, fila, direct, avisos
+│   ├── instagram_leitura.py  checagem automática: vendidas a cada 10 min, fila e direct de 20 em 20 s
+│   ├── baixa_venda.py  marcou vendida no app → pede a baixa no Instagram pro robô do emulador (via Bots)
 │   ├── postagem.py   posta o drop no Instagram na hora agendada (thread do backend)
 │   ├── configurar_instagram.py  grava o token da Meta no servidor (data/, 0600, fora do git)
 │   ├── scraper.py    reconciliação dos posts + raspagem de reserva no emulador (via Bots)
@@ -106,7 +107,9 @@ quase-nada-brecho/
   Sobe as fotos 30 min antes, nunca duplica, para no limite diário e avisa o que ficou pendente.
   Só posta na conta da loja.
 - **Instagram automático** — o servidor lê a conta da loja pela API oficial **a cada 10 min**
-  (2 min logo depois de um drop):
+  (2 min logo depois de um drop). Os comentários das peças **disponíveis** (todas, até a mais
+  velha) e o direct automático andam **de 20 em 20 s**; essa volta rápida para sozinha se a
+  cota da Meta passar de 50%, pra sobrar pra publicar drop:
   - legenda nova ou editada atualiza a peça (vendida, preço, nome, medidas) e baixa a **foto
     original**; o que muda chega por **push** e fica no **Histórico** do Hub, com o status da
     checagem e o "Conferir agora". O que você muda no app não é desfeito;
@@ -114,9 +117,15 @@ quase-nada-brecho/
     na fila dela, em ordem, com push; outro comentário vira push com o texto. Botão leva pro
     post. A etiqueta da fila aparece na lista de peças e no editor;
   - **mensagem automática** (liga na tela Fila): 1 direct por pessoa por peça, com o **link do
-    post**, e texto próprio pra peça já vendida; depois responde **"@pessoa mandei dm"** no
+    post**, e texto próprio pra peça já vendida. Sai mesmo se a pessoa já estiver conversando no
+    direct, de registro de qual peça ela pediu; depois responde **"@pessoa mandei dm"** no
     comentário (dá pra desligar e trocar o texto). Para sozinha se o Instagram recusar demais;
   - números do Instagram no dashboard (seguidores, curtidas por categoria, mais curtidos).
+- **Baixa automática no Instagram** (Ajustes, nasce **desligada**) — marcou a peça como vendida
+  no app: depois de 1 min (dá pra desmarcar, cancelar ou fazer na hora), o robô do emulador da
+  loja troca a legenda pro formato de vendido, posta o story de vendido e tira a peça do destaque
+  de disponíveis. O editor mostra cada etapa e o resultado chega por push. A API oficial não edita
+  legenda nem destaque, por isso vai pelo emulador (pelos Bots).
 - **Código #p** — cada peça tem um número sequencial (`#p123`) que entra nas hashtags do
   template e é lido de volta da legenda no Insta. É a chave mais confiável pra casar o que o
   scraper vê com o que está no app (casa por `#p` → `code` → nome).
