@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Animated, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -10,6 +10,8 @@ import { useTheme } from '@/theme-context';
 import { useI18n, LANGS } from '@/i18n';
 import { Aparece, Botao, Card, CartaoTocavel } from '@/ui/components';
 import { LoadingDog } from '@/ui/LoadingDog';
+import { api } from '@/lib/api';
+import { msgErro } from '@/lib/apiClient';
 import { OTA_VERSION, rodandoDeUpdate } from '@/constants/otaVersion';
 
 type EstadoOta = 'checando' | 'atualizado' | 'disponivel' | 'baixando' | 'erro';
@@ -96,6 +98,13 @@ export function SettingsScreen() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [ota, setOta] = useState<EstadoOta>('checando');
+  const [baixa, setBaixa] = useState<boolean | null>(null);      // baixa automática no Instagram (null = carregando)
+  useEffect(() => { api.baixaConfig().then((r) => setBaixa(r.ligada)).catch(() => {}); }, []);
+  async function trocarBaixa(v: boolean) {
+    setBaixa(v);
+    try { setBaixa((await api.setBaixaConfig(v)).ligada); }
+    catch (e) { setBaixa(!v); Alert.alert(t('common.oops'), msgErro(e, t('baixa.err'))); }
+  }
 
   // ao abrir: pergunta ao servidor de OTA se tem versão mais nova que a que está rodando
   useEffect(() => {
@@ -189,6 +198,23 @@ export function SettingsScreen() {
           <Ionicons name="chevron-forward" size={18} color={colors.textoFraco} />
         </CartaoTocavel>
       </Aparece>
+
+      {/* marcou vendida → o robô do emulador dá baixa no Instagram (legenda, story, destaque) */}
+      {baixa !== null && (
+        <Aparece delay={112}>
+          <Card style={styles.linhaCard}>
+            <View style={styles.iconeBox}>
+              <Ionicons name="logo-instagram" size={20} color={colors.marca} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.cardTitulo}>{t('settings.baixa')}</Text>
+              <Text style={styles.cardSub}>{t('settings.baixa.sub')}</Text>
+            </View>
+            <Switch value={baixa} onValueChange={trocarBaixa}
+              trackColor={{ true: colors.marca, false: colors.border }} thumbColor="#fff" />
+          </Card>
+        </Aparece>
+      )}
 
       {/* Manutenção: a raspagem pelo emulador virou reserva (a checagem do Instagram é automática) */}
       <Aparece delay={115}>

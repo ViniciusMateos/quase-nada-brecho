@@ -16,6 +16,7 @@ import { useTheme } from '@/theme-context';
 import { Botao } from '@/ui/components';
 import { BottomSheet } from '@/ui/BottomSheet';
 import { CampoData } from '@/ui/CampoData';
+import { BaixaInsta } from '@/ui/BaixaInsta';
 import { FilaLista } from '@/ui/FilaLista';
 import { IndicadorSalvo } from '@/ui/IndicadorSalvo';
 import { useAutoSalvar } from '@/lib/autoSalvar';
@@ -675,6 +676,8 @@ export function EditorPeca({
               ) : null}
             </View>
           )}
+          {/* baixa no Instagram (legenda, story, destaque) pelo robô do emulador — só peça com post */}
+          {peca?.code ? <BaixaInsta pecaId={form.id} vendida={form.vendida} /> : null}
           {/* vendeu só UMA parte de um conjunto: a parte vira peça vendida, o conjunto fica com o resto.
               Quadro DENTRO do editor (não outra sheet/modal por cima — dois modais crasham no iOS). */}
           {form.id && !form.vendida && !form.rascunho && num(form.venda) > 0 ? (
@@ -868,6 +871,7 @@ export function evVisual(tipo: string | null): { icon: React.ComponentProps<type
     case 'COMPLETADA': return { icon: 'checkmark-circle-outline', cor: 'ok' };
     case 'PUBLICADA': return { icon: 'paper-plane-outline', cor: 'ok' };
     case 'LIBERADA': return { icon: 'refresh-outline', cor: 'fraco' };
+    case 'BAIXA': return { icon: 'logo-instagram', cor: 'ok' };
     default: return { icon: 'ellipse-outline', cor: 'fraco' };
   }
 }

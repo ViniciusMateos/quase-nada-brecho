@@ -40,7 +40,7 @@ export type RootStackParamList = {
   Sincronizar: undefined;
   Run: { runId: string; nome: string };
   Historico: undefined;
-  Mudancas: undefined;
+  Mudancas: { pecaId?: number } | undefined;
   ContaInstagram: undefined;
   InstagramLogin: { label?: string; senha?: string } | undefined;
   Calendario: undefined;

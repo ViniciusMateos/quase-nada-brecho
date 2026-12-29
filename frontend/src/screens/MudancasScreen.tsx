@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, SectionList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Image } from 'expo-image';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { RouteProp, useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -36,6 +36,7 @@ export function MudancasScreen() {
   const [erro, setErro] = useState(false);
   const [base, setBase] = useState('');
   const [editar, setEditar] = useState<Peca | null>(null);
+  const route = useRoute<RouteProp<RootStackParamList, 'Mudancas'>>();
 
   useEffect(() => { baseUrl().then(setBase); }, []);
   const carregar = useCallback(() => api.instaMudancas()
@@ -50,6 +51,13 @@ export function MudancasScreen() {
       if (p) setEditar(p);
     } catch (e) { Alert.alert(t('common.oops'), msgErro(e, t('insta.err'))); }
   }
+
+  // veio do push da baixa: abre a peça direto (1x por peça)
+  const aberta = useRef<number | null>(null);
+  useEffect(() => {
+    const id = route.params?.pecaId;
+    if (id && aberta.current !== id) { aberta.current = id; verPeca(id); }
+  }, [route.params?.pecaId]);
 
   const secoes = useMemo(() => {
     const hoje = new Date();

@@ -199,6 +199,14 @@ export type MudancaInsta = {                              // o que o Instagram m
   origem: 'instagram' | 'scraper';                        // checagem automática | raspagem pelo emulador
   peca_id: number; num: number | null; nome: string | null; vendida: boolean; imagem_url: string | null;
 };
+// baixa de venda no Instagram: marcou vendida no app → o robô do emulador troca a legenda, posta o story e tira do destaque
+export type EtapaBaixa = 'legenda' | 'story' | 'destaque';
+export type Baixa = {
+  id: number; status: 'agendada' | 'enviada' | 'feita' | 'parcial' | 'falhou' | 'cancelada';
+  passos: EtapaBaixa[]; etapas: Partial<Record<EtapaBaixa, string>>;   // 'ok' | 'ja_estava' | 'nao_estava' | 'falhou: …' | 'pulada: …'
+  criado_em: number; sair_em: number; enviada_em: number | null; atualizado_em: number | null; erro: string | null;
+};
+export type EstadoBaixa = { ligada: boolean; motivo: string | null; agora: number; espera_s: number; baixa: Baixa | null };
 export type PainelFila = { pecas: PecaFila[]; esperando: number; dm: MensagemAuto; situacao: SituacaoInsta };
 export type NumerosInsta = {
   seguidores: number | null; seguidores_dif: number | null; seguidores_desde: string | null; curtidas_media: number | null;
@@ -284,6 +292,10 @@ export const api = {
   pecaInstagram: (id: number) => http.get<{ post: PostInsta | null }>(`/brecho/pecas/${id}/instagram`),
   instaSituacao: () => http.get<SituacaoInsta>('/brecho/insta'),
   instaMudancas: () => http.get<{ mudancas: MudancaInsta[]; situacao: SituacaoInsta }>('/brecho/insta/mudancas'),
+  pecaBaixa: (id: number) => http.get<EstadoBaixa>(`/brecho/pecas/${id}/baixa`),
+  pecaBaixaAcao: (id: number, acao: 'cancelar' | 'agora' | 'refazer') => http.post<EstadoBaixa>(`/brecho/pecas/${id}/baixa`, { acao }),
+  baixaConfig: () => http.get<{ ligada: boolean; espera_s: number }>('/brecho/insta/baixa'),
+  setBaixaConfig: (ligada: boolean) => http.put<{ ligada: boolean; espera_s: number }>('/brecho/insta/baixa', { ligada }),
   instaConferir: () => http.post<SituacaoInsta>('/brecho/insta/conferir', {}),
   instaNumeros: () => http.get<{ numeros: NumerosInsta | null }>('/brecho/insta/numeros'),
   instaMensagem: (campos: { ligada?: boolean; texto?: string; texto_vendida?: string; responder?: boolean; texto_resposta?: string }) => http.put<MensagemAuto>('/brecho/insta/dm', campos),

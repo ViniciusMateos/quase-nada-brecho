@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 import api_externa
+import baixa_venda
 import drops
 import fotos_drop
 import garimpos
@@ -49,6 +50,7 @@ garimpos.init()
 api_externa.init()
 postagem.init()
 instagram_leitura.init()
+baixa_venda.init()
 app.include_router(api_externa.router)
 app.add_exception_handler(api_externa.ApiErro, api_externa.handler_erro)
 
@@ -62,6 +64,7 @@ async def _api_externa_mw(request, call_next):
 def _ligar_postagem():
     postagem.ligar()        # relógio que publica os drops agendados na hora (só no servidor de verdade)
     instagram_leitura.ligar()      # a cada 10 min: vendidas, fila dos comentários, números e fotos
+    baixa_venda.ligar()            # marcou vendida no app → legenda, story e destaque pelo robô do emulador
 
 
 def auth(authorization: str = Header(None)):
@@ -122,9 +125,19 @@ async def add_peca(payload: dict):
 
 @app.put("/brecho/pecas/{peca_id}", dependencies=[Depends(auth)])
 async def editar_peca(peca_id: int, payload: dict):
+    antes = pecas.obter(peca_id)
     p = pecas.editar(peca_id, payload)
     if not p:
         raise HTTPException(404, "peça não encontrada")
+    # marcou vendida no app → baixa no Instagram (o robô); desmarcou antes dela sair → cancela
+    if antes and "vendida" in (payload or {}) and bool(antes.get("vendida")) != bool(p.get("vendida")):
+        try:
+            if p.get("vendida"):
+                await asyncio.to_thread(baixa_venda.agendar, peca_id)
+            else:
+                await asyncio.to_thread(baixa_venda.cancelar, peca_id)
+        except baixa_venda.Recusado:
+            pass                 # o robô já começou: a peça desmarca igual, o app mostra a baixa
     return p
 
 
@@ -233,6 +246,45 @@ async def insta_numeros():
 async def insta_mudancas():
     """O que a checagem (e a raspagem) mudou nas peças nos últimos 45 dias + a situação da checagem."""
     return await _insta(instagram_leitura.mudancas)
+
+
+async def _baixa(fn, *args):
+    try:
+        return await asyncio.to_thread(fn, *args)
+    except baixa_venda.Recusado as e:
+        raise HTTPException(409, str(e))
+
+
+@app.get("/brecho/pecas/{peca_id}/baixa", dependencies=[Depends(auth)])
+async def peca_baixa(peca_id: int):
+    """A baixa da peça no Instagram (legenda, story, destaque): a última e se dá pra fazer."""
+    return await _baixa(baixa_venda.estado, peca_id)
+
+
+@app.post("/brecho/pecas/{peca_id}/baixa", dependencies=[Depends(auth)])
+async def peca_baixa_acao(peca_id: int, payload: dict = None):
+    """{acao: cancelar | agora | refazer}."""
+    acao = (payload or {}).get("acao")
+    fn = {"cancelar": baixa_venda.cancelar, "agora": baixa_venda.agora_ja, "refazer": baixa_venda.refazer}.get(acao)
+    if not fn:
+        raise HTTPException(400, "ação inválida")
+    return await _baixa(fn, peca_id)
+
+
+@app.post("/brecho/baixas/{baixa_id}/resultado", dependencies=[Depends(auth)])
+async def baixa_resultado(baixa_id: int, payload: dict = None):
+    """O robô do PC terminou: {etapas: {legenda, story, destaque}, run_id}."""
+    return await _baixa(baixa_venda.resultado, baixa_id, (payload or {}).get("etapas") or {})
+
+
+@app.get("/brecho/insta/baixa", dependencies=[Depends(auth)])
+async def insta_baixa():
+    return {**baixa_venda.config(), "recentes": await asyncio.to_thread(baixa_venda.lista, 30)}
+
+
+@app.put("/brecho/insta/baixa", dependencies=[Depends(auth)])
+async def insta_baixa_config(payload: dict = None):
+    return await _baixa(baixa_venda.configurar, bool((payload or {}).get("ligada")))
 
 
 @app.put("/brecho/insta/dm", dependencies=[Depends(auth)])
