@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.14.0] — 2026-12-28
+
+### Adicionado
+- feat: **baixa automática no Instagram** — marcou a peça como vendida no app: depois de 1 min (dá pra desmarcar, cancelar ou fazer na hora), o robô do emulador da loja troca a legenda pro formato de vendido, posta o story de vendido e tira a peça do destaque de disponíveis. O editor mostra cada etapa e o resultado chega por push. Chave em Ajustes, nasce desligada.
+- feat: **fila e direct de 20 em 20 s** — entre uma checagem de 10 min e outra, o servidor olha o contador de comentários de todos os posts e lê os das peças disponíveis que mudaram (todas, até a mais velha). O direct automático sai em segundos em vez de minutos, mesmo se a pessoa já estiver conversando, de registro de qual peça ela pediu. Para sozinha se a cota da Meta passar de 50%.
+
+### Documentação
+- docs: README com baixa automática e fila de 20 s.
+
+### Notas
+- Frontend por **OTA #89 a #91** (`runtimeVersion` segue `1.0.0`). Backend por `scp`.
+- A baixa depende do robô nos Bots (`bots/baixa_venda`), que ainda não foi ligado; até lá a chave fica desligada.
+
 ## [1.13.0] — 2026-12-24
 
 ### Adicionado
