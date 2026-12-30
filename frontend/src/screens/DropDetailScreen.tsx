@@ -55,6 +55,7 @@ export function DropDetailScreen() {
   const [status, setStatus] = useState('rascunho');
   const [addOpen, setAddOpen] = useState(false);
   const [sel, setSel] = useState<Set<number>>(new Set());
+  const [verVendidas, setVerVendidas] = useState(false);   // vendidas sem drop: escondidas até pedir
   const [adicionando, setAdicionando] = useState(false);
   const [removendo, setRemovendo] = useState<number | null>(null);
   const [editarPeca, setEditarPeca] = useState<Peca | null>(null);
@@ -160,9 +161,18 @@ export function DropDetailScreen() {
   if (!drop) return <TelaCarregando />;
 
   // só peças MANUAIS SEM DROP nenhum: peça já em outro drop (qualquer status, mesmo agendado)
-  // NÃO aparece — senão "rouba" de outro drop. Vendida ENTRA: sem drop é sem drop, e um drop
-  // pode conter peça já vendida (ex.: registrar retroativo uma que vendeu antes de organizar).
-  const foraDoDrop = todas.filter((p) => p.drop_id == null && p.origem === 'manual' && !p.rascunho);
+  // NÃO aparece — senão "rouba" de outro drop. Vendida fica fora da lista e da contagem de
+  // disponíveis (30/12: o colete do garimpo que vendeu antes de ir pra drop aparecia como
+  // disponível); pra registrar no drop uma que já vendeu (retroativo, set/26) tem o
+  // "Mostrar as vendidas sem drop" no fim da lista.
+  const semDrop = todas.filter((p) => p.drop_id == null && p.origem === 'manual' && !p.rascunho);
+  const disponiveis = semDrop.filter((p) => !p.vendida);
+  const vendidasSemDrop = semDrop.filter((p) => p.vendida);
+  const foraDoDrop = verVendidas ? [...disponiveis, ...vendidasSemDrop] : disponiveis;
+  const alternarVendidas = () => {
+    if (verVendidas) setSel((s) => new Set([...s].filter((id) => !vendidasSemDrop.some((p) => p.id === id))));
+    setVerVendidas((v) => !v);
+  };
   const totalVenda = drop.pecas.reduce((s, p) => s + p.venda, 0);
   const post = resumoPostagem(postagem ?? []);
   const postSub = textoResumo(postagem ?? [], t, true) || t('post.cardNew');
@@ -233,7 +243,7 @@ export function DropDetailScreen() {
               <Text style={styles.resumoTxt}>
                 {t('drops.summary', { n: drop.pecas.length, v: brl(totalVenda) })}
               </Text>
-              <TouchableOpacity onPress={() => setAddOpen(true)} style={styles.addPecas}>
+              <TouchableOpacity onPress={() => { setVerVendidas(false); setAddOpen(true); }} style={styles.addPecas}>
                 <Ionicons name="add" size={16} color="#FFFFFF" />
                 <Text style={styles.addPecasTxt}>{t('drops.pieces')}</Text>
               </TouchableOpacity>
@@ -298,6 +308,14 @@ export function DropDetailScreen() {
           style={{ maxHeight: 420 }}
           showsVerticalScrollIndicator={false}
           ListEmptyComponent={<Text style={styles.vazio}>{t('drops.emptyCatalog')}</Text>}
+          ListFooterComponent={vendidasSemDrop.length > 0 ? (
+            <TouchableOpacity onPress={alternarVendidas} style={styles.verVendidas} hitSlop={6}>
+              <Ionicons name={verVendidas ? 'eye-off-outline' : 'eye-outline'} size={15} color={colors.textoFraco} />
+              <Text style={styles.verVendidasTxt}>
+                {verVendidas ? t('drops.hideSold') : t('drops.showSold', { n: vendidasSemDrop.length })}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
           renderItem={({ item, index }) => {
             const on = sel.has(item.id);
             return (
@@ -314,7 +332,10 @@ export function DropDetailScreen() {
                   )}
                   <View style={{ flex: 1 }}>
                     <Text style={styles.nome} numberOfLines={1}>{item.nome || item.item || `Peça ${item.id}`}</Text>
-                    <Text style={styles.sub}>{item.drop_nome ? t('drops.inDrop', { nome: item.drop_nome }) : t('drops.noDrop')} · {brl(item.venda)}</Text>
+                    <Text style={styles.sub}>
+                      {item.drop_nome ? t('drops.inDrop', { nome: item.drop_nome }) : t('drops.noDrop')} · {brl(item.venda)}
+                      {item.vendida ? <Text style={{ color: colors.ok }}> · {t('drops.sold')}</Text> : null}
+                    </Text>
                   </View>
                   <Ionicons name={on ? 'checkmark-circle' : 'ellipse-outline'} size={22}
                     color={on ? colors.marca : colors.textoFraco} />
@@ -323,8 +344,8 @@ export function DropDetailScreen() {
             );
           }}
         />
-        {foraDoDrop.length > 0 && (
-          <Text style={styles.dispCount}>{t('drops.availableCount', { n: foraDoDrop.length })}</Text>
+        {disponiveis.length > 0 && (
+          <Text style={styles.dispCount}>{t('drops.availableCount', { n: disponiveis.length })}</Text>
         )}
         <View style={{ height: 12 }} />
         <Botao title={sel.size ? t('drops.addN', { n: sel.size }) : t('drops.selectPieces')} onPress={confirmarAdd} disabled={!sel.size} loading={adicionando} />
@@ -385,4 +406,6 @@ const makeStyles = (colors: Cores) => StyleSheet.create({
   pick: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   pickThumb: { width: 40, height: 50, borderRadius: 8, backgroundColor: colors.card2 },
   dispCount: { color: colors.textoFraco, fontSize: 12, textAlign: 'center', marginTop: 10 },
+  verVendidas: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 12 },
+  verVendidasTxt: { color: colors.textoFraco, fontSize: 13 },
 });

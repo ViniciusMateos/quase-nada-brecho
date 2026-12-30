@@ -42,6 +42,8 @@ export const pt: Record<string, string> = {
   'drops.selectPieces': 'Selecione peças',
   'drops.removeFromDrop': 'Remover do drop',
   'drops.availableCount': '{n} peças disponíveis (sem drop)',
+  'drops.showSold': 'Mostrar as vendidas sem drop ({n})',
+  'drops.hideSold': 'Esconder as vendidas',
   // fotos do drop: pasta do drop + carrossel de cada peça
   'drops.photos': 'Fotos do drop',
   'drops.photosSub': '{n} fotos · {s} na pasta',
@@ -135,6 +137,8 @@ export const en: Record<string, string> = {
   'drops.selectPieces': 'Select items',
   'drops.removeFromDrop': 'Remove from drop',
   'drops.availableCount': '{n} items available (no drop)',
+  'drops.showSold': 'Show sold items without a drop ({n})',
+  'drops.hideSold': 'Hide sold items',
   'drops.photos': 'Drop photos',
   'drops.photosSub': '{n} photos · {s} in the folder',
   'drops.photosEmpty': "Upload the album photos and build each item's carousel",

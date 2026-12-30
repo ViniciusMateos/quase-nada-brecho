@@ -36,7 +36,7 @@ export function HubScreen() {
       const [p, d] = await Promise.all([api.listPecas(), api.listDropsTodos()]);
       setPecas(p.pecas.length);
       // só peças do catálogo manual sem drop contam pro "gerar cronograma"
-      setSemDrop(p.pecas.filter((x) => x.drop_id == null && x.origem === 'manual' && !x.rascunho).length);
+      setSemDrop(p.pecas.filter((x) => x.drop_id == null && x.origem === 'manual' && !x.rascunho && !x.vendida).length);
       setDrops(d.drops.length);
       setErro(false);
     } catch {
