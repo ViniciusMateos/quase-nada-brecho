@@ -122,13 +122,14 @@ function DropCard({ drop, onPress, onLongPress, apagando }:
   const { colors } = useTheme();
   const { t } = useI18n();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const rascunho = drop.status === 'rascunho';
+  // rascunho = borda amarela; agendado = borda laranja (a cor da etiqueta "agendado"); publicado sem borda
+  const borda = drop.status === 'rascunho' ? styles.cardRascunho : drop.status === 'agendado' ? styles.cardAgendado : undefined;
   const mapStatus = statusDrop(colors);
   const st = mapStatus[drop.status] ?? mapStatus.rascunho;
 
   return (
     <Pressavel onPress={onPress} onLongPress={onLongPress}>
-      <Card style={rascunho ? styles.cardRascunho : undefined}>
+      <Card style={borda}>
         <View style={styles.topo}>
           <View style={{ flex: 1 }}>
             <Text style={styles.nome} numberOfLines={1}>Drop {drop.numero}</Text>
@@ -189,6 +190,7 @@ const makeStyles = (colors: Cores) => StyleSheet.create({
   ctaTxt: { flex: 1, color: '#FFFFFF', fontWeight: '800', fontSize: 15 },
   vazio: { color: colors.textoFraco, textAlign: 'center', marginTop: 24, lineHeight: 20 },
   cardRascunho: { borderColor: colors.alerta, borderWidth: 1.5, backgroundColor: '#1E1B12' },
+  cardAgendado: { borderColor: colors.laranja, borderWidth: 1.5, backgroundColor: 'rgba(255,130,52,0.08)' },
   apagandoOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(15,15,15,0.72)', borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   topo: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 },
   nome: { color: colors.texto, fontSize: 18, fontWeight: '800' },
