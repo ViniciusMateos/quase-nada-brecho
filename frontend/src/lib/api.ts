@@ -255,8 +255,11 @@ export const api = {
   // vendeu só uma parte de um conjunto: a parte vira peça vendida, o conjunto fica com o resto
   dividirPeca: (id: number, campos: { nome: string; venda: number; vendida_em?: string }) =>
     http.post<{ original: Peca; parte: Peca }>(`/brecho/pecas/${id}/dividir`, campos),
-  // rascunho do garimpo → peça de verdade (o servidor exige nome e preço de venda)
+  // rascunho do garimpo → peça de verdade (o servidor exige só o nome; o preço pode vir depois)
   completarPeca: (id: number) => http.post<Peca>(`/brecho/pecas/${id}/completar`, {}),
+  // várias de uma vez (seleção da tela de Peças): uma que falhar não segura as outras
+  completarPecas: (ids: number[]) =>
+    http.post<{ completadas: number[]; falhas: { id: number; motivo: string }[] }>('/brecho/pecas/completar', { ids }),
   // prints que o Muse anexou no garimpo: só referência, ficam fora do carrossel do post
   garimpoFotos: (id: number) => http.get<{ fotos: string[] }>(`/brecho/pecas/${id}/garimpo-fotos`),
   prontidaoEmulador: () => http.get<Prontidao>('/scraper/emulador/prontidao'),

@@ -9,10 +9,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { api, DropResumo, Peca } from '@/lib/api';
-import { baseUrl, mini } from '@/lib/apiClient';
+import { baseUrl, mini, msgErro } from '@/lib/apiClient';
 import { type Cores } from '@/theme';
 import { useTheme } from '@/theme-context';
 import { Aparece, Botao, Pressavel } from '@/ui/components';
+import { AcoesFlutuantes } from '@/ui/AcoesFlutuantes';
 import { BottomSheet } from '@/ui/BottomSheet';
 import { EditorPeca } from '@/ui/EditorPeca';
 import { MenuContexto } from '@/ui/MenuContexto';
@@ -128,7 +129,7 @@ export function PecasScreen() {
   const [apagandoPeca, setApagandoPeca] = useState<number | null>(null);
   const [recarregando, setRecarregando] = useState(false);
 
-  // ─── modo de seleção múltipla (apagar várias) ───
+  // ─── modo de seleção múltipla (apagar várias, tirar várias do rascunho) ───
   const [selMode, setSelMode] = useState(false);
   const [sel, setSel] = useState<Set<number>>(new Set());
   function entrarSelecao(id?: number) {
@@ -152,6 +153,41 @@ export function PecasScreen() {
           sairSelecao();
           await carregar();
           setRecarregando(false);
+        },
+      },
+    ]);
+  }
+
+  // tira do rascunho as marcadas que são rascunho (o resto da seleção não muda). O servidor exige só o
+  // nome; o preço dá pra pôr depois. Uma que falhar não segura as outras e aparece no aviso no fim.
+  function tirarDoRascunho(ids: number[]) {
+    if (!ids.length) return;
+    Alert.alert(t('pecas.completeSelTitle'), t('pecas.completeSelMsg', { n: ids.length }), [
+      { text: t('common.cancel'), style: 'cancel' },
+      {
+        text: t('pecas.completeSelOk'),
+        onPress: async () => {
+          setRecarregando(true);
+          let falhas: { id: number; motivo: string }[];
+          try {
+            falhas = (await api.completarPecas(ids)).falhas;
+          } catch (e) {
+            setRecarregando(false);
+            Alert.alert(t('common.oops'), msgErro(e, t('pecas.completeSelErr')));
+            return;
+          }
+          const rotulo = (id: number) => {
+            const x = pecas?.find((q) => q.id === id);
+            return x?.num != null ? `#p${x.num}` : x?.nome || `#${id}`;
+          };
+          sairSelecao();
+          await carregar();
+          setRecarregando(false);
+          if (falhas.length) {
+            Alert.alert(t('common.oops'), t('pecas.completeSelFail', {
+              n: falhas.length, lista: falhas.map((f) => `${rotulo(f.id)}: ${f.motivo}`).join('\n'),
+            }));
+          }
         },
       },
     ]);
@@ -249,6 +285,10 @@ export function PecasScreen() {
     return arr;
   }, [pecas, drops, filtros, busca, ordem, categoria, lang]);
 
+  // rascunhos entre as marcadas: a pílula "Tirar do rascunho" só aparece quando tem algum
+  const rascSel = useMemo(() => (pecas ?? []).filter((p) => p.rascunho && sel.has(p.id)).map((p) => p.id), [pecas, sel]);
+  const todasMarcadas = filtradas.length > 0 && filtradas.every((p) => sel.has(p.id));
+
   // quantos filtros avançados estão ativos (pro selo no botão "Filtros")
   const nAvancados = (filtros.drop !== 'qualquer' ? 1 : 0) + (filtros.consignado !== 'qualquer' ? 1 : 0) + (filtros.origem !== 'qualquer' ? 1 : 0);
 
@@ -318,15 +358,26 @@ export function PecasScreen() {
       </View>
 
       {/* contagem do que o filtro/busca/categoria atuais deixaram na lista */}
-      <Text style={styles.contagem}>
-        {filtradas.length === 1 ? t('pecas.countOne') : t('pecas.countN', { n: filtradas.length })}
-      </Text>
+      <View style={styles.contagemRow}>
+        <Text style={styles.contagem}>
+          {filtradas.length === 1 ? t('pecas.countOne') : t('pecas.countN', { n: filtradas.length })}
+        </Text>
+        {selMode && filtradas.length > 0 && (
+          <TouchableOpacity style={styles.selTodas} hitSlop={6}
+            onPress={() => setSel(todasMarcadas ? new Set() : new Set(filtradas.map((p) => p.id)))}>
+            <Ionicons name={todasMarcadas ? 'close' : 'checkmark-done'} size={14} color={todasMarcadas ? colors.textoFraco : colors.marca} />
+            <Text style={[styles.selTodasTxt, todasMarcadas && { color: colors.textoFraco }]}>
+              {todasMarcadas ? t('pecas.selNone') : t('pecas.selAll')}
+            </Text>
+          </TouchableOpacity>
+        )}
+      </View>
 
       <FlatList
         key={tick}
         data={filtradas}
         keyExtractor={(p) => String(p.id)}
-        contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: insets.bottom + 24, gap: 8 }}
+        contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: insets.bottom + (selMode && rascSel.length ? 96 : 24), gap: 8 }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -407,6 +458,11 @@ export function PecasScreen() {
         windowSize={7}
         removeClippedSubviews
       />
+
+      {/* marcou rascunho na seleção: tira todos de uma vez (mesma pílula das fotos do drop) */}
+      <AcoesFlutuantes visivel={selMode && rascSel.length > 0} n={rascSel.length} baixo={insets.bottom + 14}
+        texto={t('pecas.completeSel', { n: rascSel.length })} icone="checkmark-circle"
+        onPrincipal={() => tirarDoRascunho(rascSel)} />
 
       {/* editor de peça — componente compartilhado (mesmo da tela de Drops) */}
       <EditorPeca visible={!!editar} peca={editar?.peca ?? null}
@@ -539,6 +595,9 @@ const makeStyles = (colors: Cores) => StyleSheet.create({
   chipTxt: { color: colors.texto, fontSize: 12 },
   chipTxtOn: { color: '#FFFFFF', fontWeight: '700' },
   contagem: { color: colors.textoFraco, fontSize: 12, fontWeight: '600', paddingHorizontal: 14, paddingBottom: 4 },
+  contagemRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 12 },
+  selTodas: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, borderRadius: 999, paddingVertical: 5, paddingHorizontal: 12, marginBottom: 4 },
+  selTodasTxt: { color: colors.marca, fontSize: 12, fontWeight: '800' },
   badge: { marginLeft: 4, minWidth: 16, height: 16, borderRadius: 8, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
   badgeTxt: { color: colors.marca, fontSize: 10, fontWeight: '800' },
   sheetTopo: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },

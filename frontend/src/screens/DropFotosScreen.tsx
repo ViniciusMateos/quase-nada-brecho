@@ -15,6 +15,7 @@ import { type Cores } from '@/theme';
 import { useTheme } from '@/theme-context';
 import { useI18n } from '@/i18n';
 import { Pressavel } from '@/ui/components';
+import { AcoesFlutuantes } from '@/ui/AcoesFlutuantes';
 import { MenuContexto } from '@/ui/MenuContexto';
 import { LoadingDog, TelaCarregando } from '@/ui/LoadingDog';
 import { GradeArrastavel } from '@/ui/GradeArrastavel';
@@ -560,8 +561,8 @@ export function DropFotosScreen() {
       {/* ── botões flutuantes (pílula) das marcadas — sem barra ocupando a tela ── */}
       <AcoesFlutuantes visivel={marcadas.length > 0} n={marcadas.length} baixo={insets.bottom + 14}
         texto={pecaSel ? t('fotos.attach', { p: codigo(pecaSel), n: marcadas.length }) : t('fotos.pickPiece')}
-        habilitado={sel != null} colors={colors} styles={styles}
-        onAnexar={anexar} onExcluir={() => excluirIds([...marcadas])} />
+        habilitado={sel != null}
+        onPrincipal={anexar} onExcluir={() => excluirIds([...marcadas])} />
 
       {/* ── fotos voando da pasta pro carrossel ── */}
       {voos.map((v) => (
@@ -715,50 +716,6 @@ function ItemCarrossel({ foto, pos, escondido, opacidade, erguido, src, styles, 
   );
 }
 
-// ─── pílula flutuante "Anexar na #pX (n)" + lixeira redonda: sobe com mola quando marca a 1ª foto,
-// desce quando desmarca tudo, e o número dá um "pop" a cada foto marcada ───
-function AcoesFlutuantes({ visivel, n, texto, habilitado, baixo, colors, styles, onAnexar, onExcluir }: {
-  visivel: boolean; n: number; texto: string; habilitado: boolean; baixo: number; colors: Cores;
-  styles: ReturnType<typeof makeStyles>; onAnexar: () => void; onExcluir: () => void;
-}) {
-  const a = useRef(new Animated.Value(visivel ? 1 : 0)).current;
-  const pop = useRef(new Animated.Value(1)).current;
-  const [montado, setMontado] = useState(visivel);
-  const ultimoTexto = useRef(texto);
-  if (visivel) ultimoTexto.current = texto;          // na saída mantém o texto (não mostra "0")
-  useEffect(() => {
-    if (visivel) {
-      setMontado(true);
-      Animated.spring(a, { toValue: 1, friction: 7, tension: 90, useNativeDriver: true }).start();
-    } else {
-      Animated.timing(a, { toValue: 0, duration: 180, useNativeDriver: true }).start(({ finished }) => {
-        if (finished) setMontado(false);
-      });
-    }
-  }, [visivel, a]);
-  useEffect(() => {
-    if (!visivel || !n) return;
-    pop.setValue(0.9);
-    Animated.spring(pop, { toValue: 1, friction: 4, tension: 200, useNativeDriver: true }).start();
-  }, [n, visivel, pop]);
-  if (!montado) return null;
-  const sobe = a.interpolate({ inputRange: [0, 1], outputRange: [90, 0] });
-  return (
-    <Animated.View pointerEvents={visivel ? 'box-none' : 'none'}
-      style={[styles.flutuante, { bottom: baixo, opacity: a, transform: [{ translateY: sobe }] }]}>
-      <Animated.View style={{ transform: [{ scale: pop }] }}>
-        <Pressavel onPress={onAnexar} style={StyleSheet.flatten([styles.pilulaFlut, !habilitado && { opacity: 0.55 }])}>
-          <Ionicons name="arrow-up-circle" size={20} color="#FFFFFF" />
-          <Text style={styles.pilulaFlutTxt} numberOfLines={1}>{ultimoTexto.current}</Text>
-        </Pressavel>
-      </Animated.View>
-      <Pressavel onPress={onExcluir} style={styles.lixoFlut}>
-        <Ionicons name="trash-outline" size={20} color={colors.erro} />
-      </Pressavel>
-    </Animated.View>
-  );
-}
-
 // ─── a foto voando da pasta até o slot do carrossel (arco pra cima + encolhe) ───
 function FotoVoando({ voo, src, curva, relogio }: {
   voo: Voo; src: (u: string) => { uri: string };
@@ -853,16 +810,4 @@ const makeStyles = (colors: Cores) => StyleSheet.create({
   ordemTxt: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
   editadaTag: { position: 'absolute', bottom: 6, left: 6, width: 18, height: 18, borderRadius: 9, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
   pendenteIcone: { position: 'absolute', top: 6, right: 6, width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(0,0,0,0.5)', alignItems: 'center', justifyContent: 'center' },
-  flutuante: { position: 'absolute', left: 16, right: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
-  pilulaFlut: {
-    flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.marca, borderRadius: 999,
-    paddingVertical: 13, paddingLeft: 16, paddingRight: 20, maxWidth: 280,
-    shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 12, shadowOffset: { width: 0, height: 6 }, elevation: 8,
-  },
-  pilulaFlutTxt: { color: '#FFFFFF', fontSize: 15, fontWeight: '800', flexShrink: 1 },
-  lixoFlut: {
-    width: 48, height: 48, borderRadius: 24, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border,
-    alignItems: 'center', justifyContent: 'center',
-    shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 10, shadowOffset: { width: 0, height: 5 }, elevation: 7,
-  },
 });

@@ -163,9 +163,21 @@ async def dividir_peca(peca_id: int, payload: dict):
         raise HTTPException(400, str(e))
 
 
+@app.post("/brecho/pecas/completar", dependencies=[Depends(auth)])
+async def completar_pecas(payload: dict = None):
+    """{ids: [...]}: tira várias do rascunho de uma vez. Devolve {completadas, falhas: [{id, motivo}]}."""
+    ids = (payload or {}).get("ids")
+    if not isinstance(ids, list) or not ids:
+        raise HTTPException(400, "mande ids")
+    try:
+        return await asyncio.to_thread(pecas.completar_varias, ids)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "ids inválidos")
+
+
 @app.post("/brecho/pecas/{peca_id}/completar", dependencies=[Depends(auth)])
 async def completar_peca(peca_id: int):
-    """Rascunho do garimpo vira peça de verdade (precisa de nome e preço de venda)."""
+    """Rascunho do garimpo vira peça de verdade (precisa do nome; o preço pode vir depois)."""
     try:
         p = pecas.completar(peca_id)
     except ValueError as e:

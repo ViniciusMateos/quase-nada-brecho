@@ -342,7 +342,7 @@ export function EditorPeca({
     }
   }
 
-  // rascunho do garimpo → peça de verdade: salva o que está na tela e o servidor confere nome e preço
+  // rascunho do garimpo → peça de verdade: salva o que está na tela e o servidor confere o nome (preço pode vir depois)
   async function completar() {
     if (!form?.id) return;
     setCompletando(true);
@@ -389,7 +389,7 @@ export function EditorPeca({
             </View>
             <View style={{ flex: 3 }}>
               <Botao title={t('editor.complete')} onPress={completar} loading={completando}
-                disabled={!form.nome.trim() || num(form.venda) <= 0} />
+                disabled={!form.nome.trim()} />
             </View>
           </View>
         ) : <Botao title={t('editor.deleteItem')} cor={colors.card2} txtCor={colors.erro} onPress={excluir} />
@@ -459,7 +459,7 @@ export function EditorPeca({
               )}
               {form.rascunho && (
                 <Text style={styles.boolSub}>
-                  {form.nome.trim() && num(form.venda) > 0 ? t('editor.draftReady') : t('editor.draftMissing')}
+                  {form.nome.trim() ? t('editor.draftReady') : t('editor.draftMissing')}
                 </Text>
               )}
             </View>

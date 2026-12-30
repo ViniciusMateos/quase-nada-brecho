@@ -242,19 +242,35 @@ def editar(peca_id, campos):
 
 
 def completar(peca_id):
-    """Rascunho do garimpo → peça de verdade (entra no estoque e pode ir pra drop). Exige o mínimo
-    pra ela existir no catálogo: nome e preço de venda. ValueError diz o que falta."""
+    """Rascunho do garimpo → peça de verdade (entra no estoque e pode ir pra drop). Exige só o nome: o
+    preço pode vir depois (a postagem avisa "sem preço na legenda"). Até 29/12 exigia o preço também, mas
+    o garimpo chega sem preço e ele tira do rascunho em lote. ValueError diz o que falta."""
     with conn() as c:
         p = c.execute("SELECT nome, venda, rascunho FROM pecas WHERE id = ?", (peca_id,)).fetchone()
         if not p:
             return None
         if p["rascunho"]:
-            falta = ([] if (p["nome"] or "").strip() else ["nome"]) + ([] if _num(p["venda"]) > 0 else ["preço de venda"])
-            if falta:
-                raise ValueError("falta " + " e ".join(falta))
+            if not (p["nome"] or "").strip():
+                raise ValueError("falta o nome")
             c.execute("UPDATE pecas SET rascunho = 0 WHERE id = ?", (peca_id,))
-            _reg_evento(c, peca_id, "COMPLETADA", [_rs(p["venda"])], origem="manual")
+            _reg_evento(c, peca_id, "COMPLETADA", [_rs(p["venda"])] if _num(p["venda"]) > 0 else [], origem="manual")
     return obter(peca_id)
+
+
+def completar_varias(ids):
+    """Tira do rascunho várias de uma vez (seleção da tela de Peças). Uma que falhar não segura as outras."""
+    feitas, falhas = [], []
+    for i in dict.fromkeys(int(x) for x in ids or []):
+        try:
+            p = completar(i)
+        except ValueError as e:
+            falhas.append({"id": i, "motivo": str(e)})
+            continue
+        if p:
+            feitas.append(i)
+        else:
+            falhas.append({"id": i, "motivo": "peça não encontrada"})
+    return {"completadas": feitas, "falhas": falhas}
 
 
 def set_imagem(peca_id, nome_arquivo):
