@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.15.0] — 2026-12-29
+
+### Adicionado
+- feat: **tirar vários do rascunho de uma vez** — na seleção da tela de Peças, "Todas" marca tudo que o filtro mostra e a pílula "Tirar do rascunho (n)" completa as selecionadas; a que falhar aparece pelo #p sem segurar as outras. Completar agora exige só o nome: o preço pode vir depois (a postagem avisa "sem preço na legenda").
+- feat: **borda laranja no drop agendado** — o card do drop agendado ganha borda e fundo laranja, como o rascunho tem o amarelo.
+- feat: **checagem de 20 s lê a legenda** — a volta rápida lista todos os posts com a legenda: vendida ou preço novo atualiza a peça em uns 20 a 30 s, e o "já vendeu" pra quem pede peça vendida sai em segundos. A checagem completa (comentários da última semana, fotos e números) caiu de 10 pra 5 min.
+
+### Corrigido
+- fix: **peça recriada pela checagem volta com o #p da legenda** — peça apagada no app voltava pelo post com número novo e não aparecia na busca pelo #p.
+
+### Documentação
+- docs: README com tirar do rascunho em lote e checagem de 20 s.
+
+### Notas
+- Frontend por **OTA #92** (`runtimeVersion` segue `1.0.0`). Backend por `scp`.
+
 ## [1.14.0] — 2026-12-28
 
 ### Adicionado
