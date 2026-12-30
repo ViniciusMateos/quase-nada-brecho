@@ -19,7 +19,7 @@ quase-nada-brecho/
 │   ├── api_externa.py  API do Muse (/v1): chave de leitura e chave de garimpo (Bearer)
 │   ├── garimpos.py   garimpo do Muse vira peça RASCUNHO (print e nota, nunca vai pro Instagram)
 │   ├── instagram_api.py  cliente da API oficial do Instagram (publicar, ler, direct, responder)
-│   ├── instagram_leitura.py  checagem automática: vendidas a cada 10 min, fila e direct de 20 em 20 s
+│   ├── instagram_leitura.py  checagem automática: legenda, fila e direct de 20 em 20 s; o resto a cada 5 min
 │   ├── baixa_venda.py  marcou vendida no app → pede a baixa no Instagram pro robô do emulador (via Bots)
 │   ├── postagem.py   posta o drop no Instagram na hora agendada (thread do backend)
 │   ├── configurar_instagram.py  grava o token da Meta no servidor (data/, 0600, fora do git)
@@ -57,7 +57,8 @@ quase-nada-brecho/
   da peça** — `p438`, `#p438` ou `#p 438` trazem só a #p438; `438` sozinho traz a #p438 e o que
   tiver 438 no nome. Mostra o **drop**
   da peça e permite **entrar nele** (pelo editor ou segurando a peça). Dá pra **selecionar
-  várias** (segurar → "Selecionar", ou o botão no topo) e **apagar em lote**. O editor é um
+  várias** (segurar → "Selecionar", ou o botão no topo; "Todas" marca tudo que o filtro mostra)
+  e **apagar em lote** ou **tirar do rascunho** de uma vez. O editor é um
   componente único, compartilhado com a tela de Drops, organizado em seções.
 - **Consignado** — marca a peça como de terceiro + quanto fica pra você, escolhendo entre
   **% da venda** ou **valor fixo (R$)**; os relatórios (faturamento, lucro, dashboard, saldo
@@ -78,7 +79,8 @@ quase-nada-brecho/
 - **Sem botão de salvar** — peça, drop (data/status) e credencial do Instagram **salvam
   sozinhos** enquanto você mexe (e o que faltar salva ao fechar/sair da tela), com um indicador
   de nuvem (salvando / salvo / tentando de novo).
-- **Drops** — agrupa peças em drops datados (rascunho → agendado → publicado). Cada card mostra
+- **Drops** — agrupa peças em drops datados (rascunho → agendado → publicado; o card do rascunho
+  tem borda amarela e o do agendado, laranja). Cada card mostra
   peças vendidas, faturamento, gasto, lucro e a **projeção** de faturamento **e de lucro líquido**
   (se tudo vender) — as projeções somem quando o drop esgota.
 - **Fotos do drop** — dentro do drop, sobe o **álbum inteiro** de uma vez (as miniaturas aparecem
@@ -101,15 +103,20 @@ quase-nada-brecho/
   **rascunho** (custo, origem e data já preenchidos). O print de cada peça
   (`POST /v1/pieces/{id}/photos`) vira a capa provisória e **nunca vai pro Instagram**; a nota
   do Muse (`PATCH /v1/pieces/{id}/note`) fica na peça, **fora da legenda**. Rascunho não entra em
-  drop nem no dashboard até você completar (nome e preço) no app.
+  drop nem no dashboard até você completar no app: só o nome é obrigatório, o preço pode vir
+  depois (a postagem avisa "sem preço na legenda"). Dá pra tirar vários do rascunho de uma vez
+  pela seleção da tela de Peças.
 - **Postar o drop no Instagram** — pela **API oficial**, direto do drop: escolhe data e hora e o
   servidor posta um carrossel por peça (a legenda e as fotos são as do app no momento do post).
   Sobe as fotos 30 min antes, nunca duplica, para no limite diário e avisa o que ficou pendente.
   Só posta na conta da loja.
-- **Instagram automático** — o servidor lê a conta da loja pela API oficial **a cada 10 min**
-  (2 min logo depois de um drop). Os comentários das peças **disponíveis** (todas, até a mais
-  velha) e o direct automático andam **de 20 em 20 s**; essa volta rápida para sozinha se a
-  cota da Meta passar de 50%, pra sobrar pra publicar drop:
+- **Instagram automático** — o servidor lê a conta da loja pela API oficial **de 20 em 20 s**:
+  lista todos os posts com a legenda e o contador de comentários. Legenda que mudou (vendida,
+  preço) ou post novo puxa a checagem completa na hora; os comentários das peças que mudaram
+  (todas, até a mais velha, vendidas também) e o direct automático andam nesse ritmo. A
+  checagem completa (comentários da última semana, fotos e números) roda **a cada 5 min**
+  (2 min logo depois de um drop). A volta rápida para sozinha se a cota da Meta passar de 50%,
+  pra sobrar pra publicar drop:
   - legenda nova ou editada atualiza a peça (vendida, preço, nome, medidas) e baixa a **foto
     original**; o que muda chega por **push** e fica no **Histórico** do Hub, com o status da
     checagem e o "Conferir agora". O que você muda no app não é desfeito;
@@ -128,7 +135,8 @@ quase-nada-brecho/
   legenda nem destaque, por isso vai pelo emulador (pelos Bots).
 - **Código #p** — cada peça tem um número sequencial (`#p123`) que entra nas hashtags do
   template e é lido de volta da legenda no Insta. É a chave mais confiável pra casar o que o
-  scraper vê com o que está no app (casa por `#p` → `code` → nome).
+  scraper vê com o que está no app (casa por `#p` → `code` → nome). Peça apagada no app que a
+  checagem recria a partir do post volta com o `#p` da legenda, não com um número novo.
 - **Dashboard** — faturamento, lucro, ROI, ticket médio, estoque e quebra por drop/categoria
   (peças consignadas entram só pela % que fica pra você); as linhas de categoria são atalho
   pra tela de peças já filtrada. **Filtro por período** (pills Tudo/30 dias/Este ano/Ano
