@@ -605,7 +605,12 @@ def upsert_scraper(items, preview=False, limpar_imagem=True, origem="scraper"):
                 eventos.append(_ev(label, match["num"], nome_disp, mud))
                 _reg_evento(c, match["id"], label, mud, origem)
             else:
-                novo_num = _proximo_num(c)   # nova peça raspada ganha código sequencial
+                # nova peça raspada ganha código sequencial. Se a legenda traz o #p de uma peça que já
+                # existiu (apagada no app; o número está vago, senão teria casado acima), volta com ele:
+                # senão o post diz #p279 e o app #p587 (29/12). #p que nunca saiu (typo, #p9999) não vale.
+                novo_num = _proximo_num(c)
+                if numero and int(numero) < novo_num:
+                    novo_num = int(numero)
                 cur = c.execute(
                     """INSERT INTO pecas (nome, item, tamanho, largura, comprimento, medida,
                                           condicao, compra, venda, vendida,
