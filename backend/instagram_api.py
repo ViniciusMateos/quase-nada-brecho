@@ -347,10 +347,10 @@ def todos_os_posts():
 
 
 def contagens():
-    """Contador de comentários de TODOS os posts (466 em ~2 s, 5 chamadas), pra volta rápida da fila. Sem
-    legenda de propósito: quem lê legenda é a volta inteira (ver instagram_leitura._sincronizar). Pedir só
-    os posts das peças disponíveis (`?ids=`) a Meta não aceita mais (v26+)."""
-    return _paginas(f"/{_eu()}/media", "id,permalink,shortcode,timestamp,comments_count,like_count", 100)
+    """Contador de comentários e legenda de TODOS os posts (466 em ~3 s, 5 chamadas), pra volta rápida. A
+    legenda vem só pra ela ver que MUDOU (vendida, preço); quem aplica a mudança é a volta inteira (ver
+    instagram_leitura._sincronizar). Pedir só alguns posts (`?ids=`) a Meta não aceita mais (v26+)."""
+    return _paginas(f"/{_eu()}/media", "id,caption,permalink,shortcode,timestamp,comments_count,like_count", 100)
 
 
 def perfil():

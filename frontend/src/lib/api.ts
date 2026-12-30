@@ -166,7 +166,7 @@ export type ResultadoAgendar = {
 };
 export type SituacaoPublicacao = ContaPublicacao & { cota: { usado: number; total: number } | null; erro: string | null };
 
-// ─── Instagram da loja: o servidor lê sozinho a cada 10 min ───
+// ─── Instagram da loja: o servidor lê sozinho (de 20 em 20 s o que muda; 5 em 5 min o resto) ───
 export type ComentarioInsta = {
   id: string; usuario: string | null; texto: string | null; criado_em: number | null;
   fila: boolean; posicao: number | null;                  // posição na fila (só quem pediu)

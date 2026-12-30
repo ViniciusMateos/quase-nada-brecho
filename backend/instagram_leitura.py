@@ -1,12 +1,16 @@
 """
-Leitura do Instagram da loja pela API oficial, sozinha, a cada 10 min (17/12). Tomou o lugar do emulador
+Leitura do Instagram da loja pela API oficial, sozinha (17/12; hoje de 20 em 20 s, ver abaixo). Tomou o lugar do emulador
 na checagem de vendidas; o emulador ficou de reserva (tela Atualizar).
 
-Entre uma volta e outra, a VOLTA RÁPIDA (28/12) olha de 20 em 20 s o contador de comentários de todos os
-posts e, nos das peças DISPONÍVEIS onde ele mudou, faz os passos 3 e 4 abaixo. Com 10 min o direct chegava
-6 min depois do "fila", quando a pessoa já tinha puxado conversa. Ela não lê legenda: vendida e preço
-continuam na volta inteira, e post de peça vendida também (a mensagem de "já vendeu" não tem pressa).
-Webhook de comentário seria na hora, mas a Meta exige app Live + acesso avançado (revisão) + Página ligada.
+Entre uma volta e outra, a VOLTA RÁPIDA olha de 20 em 20 s a lista de todos os posts (contador de
+comentários e legenda, 5 chamadas):
+  - contador mudou num post de peça (disponível ou vendida, até a mais velha) → passos 3 e 4 abaixo;
+  - legenda mudou (marcou vendida, trocou preço) ou post novo → chama a volta inteira na hora, que aplica.
+Com 10 min o direct chegava 6 min depois do "fila", quando a pessoa já tinha puxado conversa (28/12), e a
+vendida e o "já vendeu" também demoravam (29/12: "10 minutos é muita coisa"). A volta inteira, que era de
+10 em 10 min e virou 5, ficou pro que não tem pressa: reler os comentários dos posts da última semana (o
+contador às vezes não muda), fotos originais e números. Webhook de comentário seria na hora, mas a Meta
+exige app Live + acesso avançado (revisão) + Página ligada.
 
 Cada volta:
   1. lista os posts; os que MUDARAM de legenda passam pelo mesmo reconciliar da raspagem, e o que isso mudou
@@ -18,7 +22,7 @@ Cada volta:
   5. baixa a foto original (1080 px) de peça que ainda está com print
 
 Regras:
-  - Só legenda NOVA ou EDITADA mexe na peça. De 10 em 10 min, reaplicar tudo desfaria o que foi feito na
+  - Só legenda NOVA ou EDITADA mexe na peça. A cada volta, reaplicar tudo desfaria o que foi feito na
     mão no app (marcou vendida antes de editar o post, apagou uma peça…).
   - O Instagram não mostra todo comentário pra API (nem pra quem está deslogado): o contador do post sobe e
     o comentário não vem. A diferença fica em `escondidos`, e quando ela cresce sai um aviso pra abrir o post.
@@ -48,13 +52,13 @@ import instagram_api as ig
 import settings
 from db import conn, row, rows
 
-INTERVALO = 10 * 60
+INTERVALO = 5 * 60                 # volta inteira (era 10 min até 29/12)
 INTERVALO_DROP = 2 * 60            # nas primeiras horas de um drop a fila anda rápido
 JANELA_DROP = 3 * 3600
 RELER = 7 * 86400                  # post novo: relê os comentários mesmo com o contador parado
 NA_TELA = 45 * 86400               # peça vendida mais velha que isso sai da tela Fila
 DM_PRAZO = 6.5 * 86400             # a Meta aceita até 7 dias depois do comentário
-RAPIDO = 20                        # volta rápida: só comentários das peças disponíveis (ver o topo)
+RAPIDO = 20                        # volta rápida: comentários + legenda que mudou (ver o topo)
 USO_MAX = 50                       # % da cota da Meta: acima disso a rápida para e sobra pra publicar drop
 MAX_DM_VOLTA = 20
 MAX_DM_FALHAS = 3                  # seguidas: desliga e avisa em vez de insistir
@@ -772,25 +776,32 @@ def volta():
 
 
 def _volta_rapida():
-    """Só a fila: lê os comentários dos posts de peça DISPONÍVEL cujo contador mudou (todas, até a mais velha)
-    e manda o direct. Post que a volta inteira ainda não conhece = drop que acabou de sair: chama ela, que liga
-    o post à peça."""
+    """Lê os comentários dos posts de peça cujo contador mudou (todas, até a mais velha) e manda o direct.
+    Post que a volta inteira ainda não conhece (drop que acabou de sair) ou legenda que mudou (vendida, preço):
+    chama ela, que liga o post à peça e aplica a legenda. No máximo 1x por minuto: se a volta inteira der erro,
+    não fica chamando ela de 20 em 20 s."""
     posts = ig.contagens()
     with conn() as c:
-        estado = {r["code"]: dict(r) for r in c.execute("SELECT code, comentarios, lidos_total FROM insta_posts")}
-        disponiveis = {r[0] for r in c.execute("SELECT code FROM pecas WHERE code IS NOT NULL AND vendida = 0")}
+        estado = {r["code"]: dict(r) for r in c.execute(
+            "SELECT code, comentarios, lidos_total, legenda_hash FROM insta_posts")}
+        de_peca = {r[0] for r in c.execute("SELECT code FROM pecas WHERE code IS NOT NULL")}
     if len(posts) < len(estado) / 2:                    # lista pela metade: não tira conclusão dela
         return
-    mudou = []
+    mudou, chamar = [], False
     for m in posts:
         m["_code"] = _code(m)
+        if not m["_code"]:
+            continue
         e = estado.get(m["_code"])
-        if m["_code"] and not e:
-            _acordar.set()
-            return
+        if not e or hashlib.sha256((m.get("caption") or "").encode()).hexdigest()[:24] != e["legenda_hash"]:
+            chamar = True                               # mesmo hash da _sincronizar
+            continue
         n = int(m.get("comments_count") or 0)
-        if m["_code"] in disponiveis and e["lidos_total"] is not None and n != e["lidos_total"]:
+        if m["_code"] in de_peca and e["lidos_total"] is not None and n != e["lidos_total"]:
             mudou.append(m)
+    if chamar and time.time() - _inteira_em[0] >= 60:
+        _acordar.set()
+        return
     if mudou:
         with conn() as c:                               # só o contador: a legenda (legenda_hash) é da volta inteira
             for m in mudou:
@@ -803,6 +814,7 @@ def _volta_rapida():
 
 _rapida_pausa = [0.0]
 _rapida_ultima = [0.0]                                  # só em memória: some no restart, a volta inteira não
+_inteira_em = [0.0]                                     # quando a última volta inteira começou (dando certo ou não)
 
 
 def volta_rapida():
@@ -853,6 +865,7 @@ def _loop():
         try:
             if time.time() >= proxima:
                 proxima = time.time() + INTERVALO       # se der erro no meio, tenta de novo no tempo normal
+                _inteira_em[0] = time.time()
                 volta()
                 proxima = time.time() + _espera()
             else:
@@ -860,7 +873,7 @@ def _loop():
         except Exception:
             _log(traceback.format_exc())
         if _acordar.wait(max(1.0, min(RAPIDO, proxima - time.time()))):
-            proxima = 0.0                               # "conferir agora" ou post novo: volta inteira já
+            proxima = 0.0                               # "conferir agora", post novo ou legenda mudou: volta inteira já
 
 
 def ligar():

@@ -63,7 +63,7 @@ async def _api_externa_mw(request, call_next):
 @app.on_event("startup")
 def _ligar_postagem():
     postagem.ligar()        # relógio que publica os drops agendados na hora (só no servidor de verdade)
-    instagram_leitura.ligar()      # 10 em 10 min: vendidas, números e fotos; a fila e o direct de 20 em 20 s
+    instagram_leitura.ligar()      # 20 em 20 s: comentários, direct e legenda que mudou; 5 em 5 min o resto
     baixa_venda.ligar()            # marcou vendida no app → legenda, story e destaque pelo robô do emulador
 
 
@@ -245,7 +245,7 @@ async def insta_situacao():
 
 @app.post("/brecho/insta/conferir", dependencies=[Depends(auth)])
 async def insta_conferir():
-    """Confere agora em vez de esperar os 10 min."""
+    """Confere agora em vez de esperar a próxima volta."""
     return await _insta(instagram_leitura.conferir_agora)
 
 

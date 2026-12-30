@@ -17,7 +17,7 @@ import { TelaCarregando } from '@/ui/LoadingDog';
 import { useDogRefresh } from '@/ui/DogRefresh';
 import type { RootStackParamList } from '@/navigation/RootNavigator';
 
-// O que o Instagram mudou nas peças sozinho (checagem a cada 10 min; os mais antigos podem ser da raspagem
+// O que o Instagram mudou nas peças sozinho (checagem automática; os mais antigos podem ser da raspagem
 // pelo emulador). Cada mudança também chega por push. Tocar abre a peça.
 // 'YYYY-MM-DD HH:MM:SS' do SQLite é UTC.
 const data = (s: string) => new Date(s.replace(' ', 'T') + 'Z');
