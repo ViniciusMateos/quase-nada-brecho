@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.15.1] — 2026-12-30
+
+### Corrigido
+- fix: **peça vendida sem drop sai da lista de adicionar ao drop** — uma peça do garimpo que vendeu antes de ir pra drop aparecia na lista como disponível. Vendidas saem da lista e da contagem; pra registrar no drop uma venda antiga, tem o "Mostrar as vendidas sem drop" no fim da lista.
+
+### Notas
+- Frontend por **OTA #93** (`runtimeVersion` segue `1.0.0`). Sem mudança no backend.
+
 ## [1.15.0] — 2026-12-29
 
 ### Adicionado
